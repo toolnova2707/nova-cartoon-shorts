@@ -1,4 +1,2 @@
-Pillow
-numpy
-edge-tts
-moviepy
+Pillow==11.1.0
+edge-tts==7.2.0
