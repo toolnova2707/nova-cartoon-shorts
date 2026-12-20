@@ -1,8 +1,7 @@
-name: NOVA 3D Cartoon Movie
+name: NOVA FAST CINEMATIC
 
 on:
   workflow_dispatch:
-
   schedule:
     - cron: "0 3 * * *"
 
@@ -11,12 +10,11 @@ permissions:
 
 jobs:
   generate:
-    name: Create 3D Cartoon Story
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Python
@@ -24,28 +22,28 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Blender, FFmpeg and Hindi fonts
+      - name: Install FFmpeg and fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender ffmpeg fonts-noto-core
+          sudo apt-get install -y ffmpeg fonts-noto-core
 
-      - name: Install Python dependencies
+      - name: Install Python packages
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Generate 3D cartoon episodes
+      - name: Generate video
         run: |
           python main.py
 
-      - name: Check videos
+      - name: Verify video
         run: |
-          ls -lh output/
-          test -n "$(find output -name '*.mp4' -print -quit)"
+          test -s output/NOVA_CINEMATIC_SHORT.mp4
+          ffprobe -v error output/NOVA_CINEMATIC_SHORT.mp4
 
-      - name: Upload all episodes
+      - name: Upload video
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-3D-Cartoon-Episodes
-          path: output/*.mp4
+          name: NOVA-CINEMATIC-VIDEO
+          path: output/NOVA_CINEMATIC_SHORT.mp4
           retention-days: 7
