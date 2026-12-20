@@ -1,329 +1,290 @@
-import os
-import sys
-import shutil
 import asyncio
+import math
+import os
+import shutil
 import subprocess
+import wave
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-OUTPUT = ROOT / "output"
-FRAMES = OUTPUT / "frames"
-BLENDER_SCRIPT = ROOT / "blender_scene.py"
+from PIL import Image, ImageDraw, ImageFont
+import edge_tts
 
+ROOT = Path(__file__).resolve().parent
+OUT = ROOT / "output"
+FRAMES = OUT / "frames"
+
+W, H = 720, 1280
 FPS = 12
-TOTAL_FRAMES = 288
 VOICE = "hi-IN-MadhurNeural"
 
 STORY = (
     "Ek hare bhare jungle mein ek mehnati cheenti rehti thi. "
     "Woh roz apne liye khana jama karti thi. "
-    "Wahin ek tiddi din bhar gaati aur masti karti thi. "
-    "Cheenti ne use samjhaya, lekin tiddi hans kar taal gayi. "
-    "Kuch din baad jungle mein tez baarish shuru ho gayi. "
-    "Ab tiddi ko apni galti ka ehsaas hone laga."
+    "Ek tiddi din bhar gaati aur masti karti thi. "
+    "Cheenti ne use samjhaya, lekin tiddi nahi maani. "
+    "Phir ek din jungle mein tez baarish shuru ho gayi. "
+    "Tiddi ko ab apni galti ka ehsaas hua."
 )
 
-
-def run(command):
-    print("\nRUNNING:", " ".join(map(str, command)), flush=True)
-    subprocess.run(command, cwd=ROOT, check=True)
-
-
-def make_blender_script():
-    script = r'''
-import bpy
-import os
-from mathutils import Vector
-
-# Clean scene
-bpy.ops.object.select_all(action="SELECT")
-bpy.ops.object.delete(use_global=False)
-
-scene = bpy.context.scene
-
-# Blender engine compatibility
-available = [
-    item.identifier
-    for item in scene.bl_rna.properties["engine"].enum_items
+SCENES = [
+    "Ek jungle mein rehti thi ek mehnati cheenti",
+    "Cheenti roz apne liye khana jama karti",
+    "Tiddi gaati aur masti karti rehti",
+    "Phir jungle mein tez baarish shuru hui",
+    "Tiddi ko apni galti ka ehsaas hua"
 ]
 
-if "BLENDER_EEVEE" in available:
-    scene.render.engine = "BLENDER_EEVEE"
-elif "BLENDER_WORKBENCH" in available:
-    scene.render.engine = "BLENDER_WORKBENCH"
-else:
-    scene.render.engine = available[0]
+def run(args):
+    subprocess.run(args, check=True, cwd=ROOT)
 
-print("Using render engine:", scene.render.engine)
+def get_font(size, bold=False):
+    paths = [
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"
+        if bold else
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+        if bold else
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    ]
+    for path in paths:
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
 
-scene.render.resolution_x = 720
-scene.render.resolution_y = 1280
-scene.render.resolution_percentage = 100
-scene.render.fps = 12
-scene.frame_start = 1
-scene.frame_end = 288
+FONT = get_font(35, True)
+SMALL = get_font(25, True)
 
-# PNG image sequence
-scene.render.image_settings.file_format = "PNG"
-scene.render.image_settings.color_mode = "RGB"
-scene.render.image_settings.color_depth = "8"
-scene.render.use_file_extension = True
-scene.render.filepath = os.path.abspath("output/frames/frame_")
+def background(frame, rainy=False):
+    img = Image.new("RGB", (W, H))
+    pix = img.load()
 
-def material(name, color):
-    m = bpy.data.materials.new(name)
-    m.diffuse_color = (*color, 1)
-    m.use_nodes = True
-    bs = m.node_tree.nodes.get("Principled BSDF")
-    if bs:
-        bs.inputs["Base Color"].default_value = (*color, 1)
-        bs.inputs["Roughness"].default_value = 0.65
-    return m
+    for y in range(H):
+        t = y / H
+        if rainy:
+            c = (
+                int(28 + 20*t),
+                int(55 + 25*t),
+                int(90 + 20*t)
+            )
+        else:
+            c = (
+                int(75 - 25*t),
+                int(155 - 40*t),
+                int(205 - 35*t)
+            )
+        for x in range(W):
+            pix[x, y] = c
 
-ant_mat = material("Ant reddish brown", (0.48, 0.12, 0.055))
-dark = material("Dark details", (0.025, 0.018, 0.012))
-white = material("Eye shine", (1.0, 0.95, 0.8))
-hopper_mat = material("Grasshopper green", (0.18, 0.55, 0.12))
-belly_mat = material("Green belly", (0.48, 0.75, 0.19))
-ground_mat = material("Forest floor", (0.12, 0.25, 0.095))
-leaf_mat = material("Leaves", (0.08, 0.34, 0.12))
-trunk_mat = material("Tree trunk", (0.25, 0.12, 0.055))
-rock_mat = material("Rocks", (0.32, 0.30, 0.22))
-flower_mat = material("Flowers", (1.0, 0.65, 0.08))
+    d = ImageDraw.Draw(img)
 
-def sphere(name, loc, scale, mat, parent=None):
-    bpy.ops.mesh.primitive_uv_sphere_add(
-        segments=20, ring_count=12, location=loc
+    # Sun
+    if not rainy:
+        d.ellipse((530, 100, 640, 210), fill=(255, 210, 90))
+
+    # Forest trees
+    for x, height in [(45, 360), (160, 440), (550, 400), (660, 350)]:
+        d.rectangle(
+            (x-18, H-height, x+18, H-180),
+            fill=(95, 60, 35)
+        )
+        for ox, oy, r in [(0,0,90),(-35,40,65),(40,45,70)]:
+            cy = H-height+oy
+            d.ellipse(
+                (x+ox-r, cy-r, x+ox+r, cy+r),
+                fill=(25, 105, 50)
+            )
+
+    d.rectangle((0, H-220, W, H), fill=(45, 105, 48))
+
+    # Grass details
+    for x in range(0, W, 28):
+        d.line(
+            (x, H-215, x-8, H-235),
+            fill=(95, 160, 65),
+            width=4
+        )
+
+    if rainy:
+        for i in range(75):
+            x = (i*97 + frame*13) % W
+            y = (i*53 + frame*29) % H
+            d.line((x,y,x-10,y+28), fill=(165,205,235), width=3)
+
+    return img
+
+def draw_ant(d, x, y, step):
+    # Animated walking legs
+    swing = math.sin(step * 0.5) * 13
+
+    for side in [-1, 1]:
+        for i in range(3):
+            lx = x - 15 + i*18
+            d.line(
+                (lx, y+15, lx-18+side*swing, y+52),
+                fill=(80, 30, 20), width=7
+            )
+            d.line(
+                (lx-18+side*swing, y+52,
+                 lx-28+side*swing, y+75),
+                fill=(80, 30, 20), width=6
+            )
+
+    # Body
+    d.ellipse((x-65,y-5,x-5,y+55), fill=(145,55,35))
+    d.ellipse((x-15,y+5,x+22,y+45), fill=(120,40,25))
+    d.ellipse((x+10,y-10,x+70,y+50), fill=(155,65,40))
+
+    # Eyes
+    d.ellipse((x+43,y+1,x+54,y+13), fill="white")
+    d.ellipse((x+47,y+3,x+52,y+10), fill="black")
+
+    # Antennae
+    d.line((x+35,y-7,x+25,y-38), fill=(60,30,20), width=5)
+    d.line((x+48,y-8,x+55,y-38), fill=(60,30,20), width=5)
+
+def draw_hopper(d, x, y, step):
+    jump = abs(math.sin(step*0.15))*24
+
+    y -= int(jump)
+
+    # Legs
+    d.line((x-30,y+20,x-75,y+65), fill=(25,80,20), width=10)
+    d.line((x-75,y+65,x-5,y+90), fill=(25,80,20), width=7)
+    d.line((x+10,y+20,x+40,y+75), fill=(25,80,20), width=8)
+
+    # Body and head
+    d.ellipse((x-65,y-10,x+45,y+45), fill=(75,175,55))
+    d.ellipse((x+25,y-35,x+90,y+35), fill=(90,190,60))
+    d.ellipse((x+58,y-25,x+73,y-9), fill="white")
+    d.ellipse((x+64,y-22,x+71,y-11), fill="black")
+
+    # Antennae
+    d.line((x+55,y-32,x+45,y-70), fill=(35,100,25), width=4)
+    d.line((x+72,y-32,x+88,y-68), fill=(35,100,25), width=4)
+
+def draw_caption(img, text):
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle(
+        (35, 75, W-35, 190),
+        radius=24,
+        fill=(10, 20, 25)
     )
-    obj = bpy.context.object
-    obj.name = name
-    obj.scale = scale
-    obj.data.materials.append(mat)
-    bpy.ops.object.shade_smooth()
-    if parent:
-        obj.parent = parent
-    return obj
-
-def rod(name, a, b, radius, mat, parent=None):
-    mid = (Vector(a) + Vector(b)) / 2
-    direction = Vector(b) - Vector(a)
-    bpy.ops.mesh.primitive_cylinder_add(
-        vertices=12,
-        radius=radius,
-        depth=direction.length,
-        location=mid
+    box = d.textbbox((0,0), text, font=SMALL)
+    text_w = box[2]-box[0]
+    d.text(
+        ((W-text_w)//2, 112),
+        text,
+        font=SMALL,
+        fill="white"
     )
-    obj = bpy.context.object
-    obj.name = name
-    obj.rotation_euler = direction.to_track_quat("Z", "Y").to_euler()
-    obj.data.materials.append(mat)
-    if parent:
-        obj.parent = parent
-    return obj
 
-# Forest ground
-bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, 0))
-bpy.context.object.data.materials.append(ground_mat)
+def make_frame(frame, total):
+    scene_duration = total / len(SCENES)
+    scene = min(int(frame / scene_duration), len(SCENES)-1)
+    local = frame - scene*scene_duration
 
-# Trees
-for x, y, h in [
-    (-3, 2, 3.5), (3, 3, 4),
-    (-3, -1, 3), (3, -2, 3.5)
-]:
-    rod("Tree trunk", (x,y,0), (x,y,h), 0.22, trunk_mat)
-    sphere("Tree crown", (x,y,h+0.45), (1,0.9,1.1), leaf_mat)
-    sphere("Tree crown detail", (x+0.45,y-0.1,h+0.85),
-           (0.65,0.65,0.7), leaf_mat)
+    rainy = scene >= 3
+    img = background(frame, rainy)
+    d = ImageDraw.Draw(img)
 
-# Rocks and flowers
-for x, y in [(-1.8,-0.8), (1.8,0.5), (-2.2,1.5), (2,-1.3)]:
-    sphere("Forest rock", (x,y,0.12), (0.35,0.28,0.18), rock_mat)
+    # Character positions change by scene
+    ant_x = int(190 + 140*math.sin(local/scene_duration*math.pi))
+    hopper_x = int(500 - 80*math.sin(local/scene_duration*math.pi))
 
-for x, y in [(-1.5,0.4), (1.5,-0.5), (0.9,1.4)]:
-    rod("Flower stem", (x,y,0), (x,y,0.42), 0.025, leaf_mat)
-    sphere("Flower", (x,y,0.48), (0.13,0.13,0.12), flower_mat)
+    if scene == 0:
+        draw_ant(d, ant_x, 920, frame)
+        draw_hopper(d, hopper_x, 920, frame)
+    elif scene == 1:
+        draw_ant(d, ant_x, 920, frame)
+        d.ellipse((ant_x-100, 1000, ant_x-55, 1040),
+                  fill=(170,120,55))
+    elif scene == 2:
+        draw_ant(d, 170, 920, frame)
+        draw_hopper(d, hopper_x, 920, frame)
+    elif scene == 3:
+        draw_ant(d, 190, 920, frame)
+        draw_hopper(d, 500, 920, frame)
+    else:
+        draw_ant(d, 230, 920, frame)
+        draw_hopper(d, 460, 920, frame)
 
-# Ant character
-ant = bpy.data.objects.new("Ant character", None)
-scene.collection.objects.link(ant)
+    draw_caption(img, SCENES[scene])
+    return img
 
-sphere("Ant abdomen", (-0.48,0,1), (0.42,0.34,0.32), ant_mat, ant)
-sphere("Ant middle", (0,0,1), (0.22,0.22,0.20), ant_mat, ant)
-sphere("Ant head", (0.35,0,1.12), (0.30,0.28,0.29), ant_mat, ant)
-
-for side in [-1,1]:
-    sphere("Ant eye", (0.48,side*0.235,1.24),
-           (0.075,0.045,0.09), dark, ant)
-    sphere("Eye shine", (0.50,side*0.272,1.27),
-           (0.022,0.015,0.025), white, ant)
-    rod("Ant antenna", (0.42,side*0.12,1.35),
-        (0.55,side*0.18,1.62), 0.025, dark, ant)
-
-    for i in range(3):
-        x = -0.25 + i*0.25
-        rod("Ant upper leg", (x,side*0.15,0.92),
-            (x-0.12,side*0.43,0.72), 0.035, dark, ant)
-        rod("Ant lower leg", (x-0.12,side*0.43,0.72),
-            (x+0.04,side*0.52,0.12), 0.028, dark, ant)
-
-# Grasshopper character
-hopper = bpy.data.objects.new("Grasshopper character", None)
-scene.collection.objects.link(hopper)
-
-sphere("Hopper body", (0,0,1.15), (0.65,0.23,0.24),
-       hopper_mat, hopper)
-sphere("Hopper head", (0.55,0,1.35), (0.27,0.25,0.28),
-       hopper_mat, hopper)
-sphere("Hopper belly", (0,-0.02,0.99), (0.47,0.20,0.12),
-       belly_mat, hopper)
-
-for side in [-1,1]:
-    sphere("Hopper eye", (0.65,side*0.21,1.48),
-           (0.09,0.055,0.11), dark, hopper)
-    sphere("Hopper eye shine", (0.67,side*0.255,1.52),
-           (0.025,0.014,0.03), white, hopper)
-    rod("Hopper antenna", (0.65,side*0.10,1.60),
-        (0.72,side*0.16,1.95), 0.018, dark, hopper)
-    rod("Hopper thigh", (-0.25,side*0.16,1.12),
-        (-0.55,side*0.40,0.78), 0.09, hopper_mat, hopper)
-    rod("Hopper shin", (-0.55,side*0.40,0.78),
-        (0.10,side*0.48,0.10), 0.045, hopper_mat, hopper)
-    rod("Hopper front leg", (0.40,side*0.14,1.05),
-        (0.55,side*0.28,0.12), 0.035, hopper_mat, hopper)
-
-# Character positions
-ant.location = (-1, -0.7, 0)
-hopper.location = (1, 0.2, 0)
-
-for frame, x in [(1,-1.7),(90,-0.7),(180,-0.2),(288,-0.7)]:
-    ant.location.x = x
-    ant.keyframe_insert(data_path="location", frame=frame)
-
-for frame, z in [(1,0),(55,0.25),(100,0),(160,0.20),(210,0),(288,0)]:
-    hopper.location.z = z
-    hopper.keyframe_insert(data_path="location", frame=frame)
-
-# Camera
-bpy.ops.object.camera_add(location=(0,-8.5,5.2))
-camera = bpy.context.object
-camera.data.lens = 42
-target = Vector((0,0,1.1))
-camera.rotation_euler = (target-camera.location).to_track_quat("-Z","Y").to_euler()
-scene.camera = camera
-
-for frame, loc in [
-    (1,(0,-8.5,5.2)),
-    (100,(-0.6,-7.6,4.7)),
-    (190,(0.5,-7.0,4.4)),
-    (288,(0,-7.5,4.8))
-]:
-    camera.location = loc
-    camera.keyframe_insert(data_path="location", frame=frame)
-
-# Lighting
-bpy.ops.object.light_add(type="AREA", location=(-3,-4,7))
-key = bpy.context.object
-key.data.energy = 950
-key.data.shape = "DISK"
-key.data.size = 6
-
-bpy.ops.object.light_add(type="AREA", location=(4,2,5))
-fill = bpy.context.object
-fill.data.energy = 500
-fill.data.size = 5
-
-# World
-world = bpy.data.worlds.new("Forest sky") if not bpy.data.worlds else bpy.data.worlds[0]
-scene.world = world
-world.use_nodes = True
-world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.12,0.18,0.28,1)
-world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.6
-
-os.makedirs("output/frames", exist_ok=True)
-scene.frame_set(1)
-
-print("Starting PNG frame render...")
-bpy.ops.render.render(animation=True)
-print("PNG frame render finished.")
-'''
-    BLENDER_SCRIPT.write_text(script, encoding="utf-8")
-
-
-async def create_voice():
-    import edge_tts
-    audio = OUTPUT / "voice.mp3"
-    communicate = edge_tts.Communicate(STORY, VOICE)
-    await communicate.save(str(audio))
+async def make_voice():
+    audio = OUT / "voice.mp3"
+    tts = edge_tts.Communicate(STORY, VOICE)
+    await tts.save(str(audio))
     if not audio.exists() or audio.stat().st_size < 1000:
-        raise RuntimeError("Hindi voice audio was not created.")
+        raise RuntimeError("Voice generation failed")
     return audio
 
+def duration_seconds(ffprobe, audio):
+    result = subprocess.run(
+        [
+            ffprobe, "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            str(audio)
+        ],
+        capture_output=True, text=True, check=True
+    )
+    return float(result.stdout.strip())
 
 def main():
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-
+    OUT.mkdir(exist_ok=True)
     if FRAMES.exists():
         shutil.rmtree(FRAMES)
     FRAMES.mkdir(parents=True)
 
-    blender = shutil.which("blender")
     ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        raise RuntimeError("FFmpeg or FFprobe is missing")
 
-    if not blender:
-        raise RuntimeError("Blender is not installed.")
-    if not ffmpeg:
-        raise RuntimeError("FFmpeg is not installed.")
+    print("Generating Hindi voice...")
+    audio = asyncio.run(make_voice())
 
-    print("Creating Hindi narration...", flush=True)
-    audio = asyncio.run(create_voice())
+    duration = duration_seconds(ffprobe, audio)
+    total = max(1, math.ceil(duration * FPS))
 
-    print("Preparing Blender scene...", flush=True)
-    make_blender_script()
+    print("Rendering animated scenes:", total, "frames")
 
-    print("Rendering 3D cartoon frames...", flush=True)
-    run([blender, "-b", "--python", str(BLENDER_SCRIPT)])
+    for frame in range(total):
+        img = make_frame(frame, total)
+        img.save(FRAMES / f"frame_{frame:05d}.jpg", quality=88)
 
-    first_frame = FRAMES / "frame_0001.png"
-    if not first_frame.exists():
-        raise RuntimeError(
-            "Blender did not create frame_0001.png. Check Blender logs above."
-        )
+        if frame % 24 == 0:
+            print("Rendered", frame, "/", total)
 
-    silent_video = OUTPUT / "silent.mp4"
-    final_video = OUTPUT / "NOVA_Cinematic_Test.mp4"
+    video = OUT / "NOVA_CINEMATIC_SHORT.mp4"
 
-    print("Converting PNG frames into MP4...", flush=True)
-    run([
-        ffmpeg, "-y",
-        "-framerate", str(FPS),
-        "-start_number", "1",
-        "-i", str(FRAMES / "frame_%04d.png"),
-        "-c:v", "libx264",
-        "-preset", "veryfast",
-        "-pix_fmt", "yuv420p",
-        str(silent_video)
-    ])
+    print("Creating final MP4...")
+    subprocess.run(
+        [
+            ffmpeg, "-y",
+            "-framerate", str(FPS),
+            "-i", str(FRAMES / "frame_%05d.jpg"),
+            "-i", str(audio),
+            "-map", "0:v:0",
+            "-map", "1:a:0",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "25",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", "128k",
+            "-shortest",
+            "-movflags", "+faststart",
+            str(video)
+        ],
+        check=True
+    )
 
-    print("Adding Hindi narration...", flush=True)
-    run([
-        ffmpeg, "-y",
-        "-i", str(silent_video),
-        "-i", str(audio),
-        "-map", "0:v:0",
-        "-map", "1:a:0",
-        "-c:v", "copy",
-        "-c:a", "aac",
-        "-b:a", "128k",
-        "-shortest",
-        "-movflags", "+faststart",
-        str(final_video)
-    ])
+    if not video.exists() or video.stat().st_size < 10000:
+        raise RuntimeError("Final video was not generated")
 
-    if not final_video.exists() or final_video.stat().st_size < 10000:
-        raise RuntimeError("Final MP4 was not created correctly.")
-
-    print("SUCCESS! Video created:", final_video, flush=True)
-
+    print("SUCCESS:", video)
 
 if __name__ == "__main__":
     main()
