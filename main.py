@@ -1,14 +1,13 @@
 import asyncio
-import random
 import os
-import math
+import random
 import subprocess
+import textwrap
 import edge_tts
 
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 720, 1280
-FPS = 24
 VOICE = "hi-IN-MadhurNeural"
 
 STORIES = [
@@ -44,124 +43,218 @@ STORIES = [
     }
 ]
 
-def font(size):
+
+def get_font(size):
     paths = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     ]
+
     for path in paths:
         if os.path.exists(path):
             return ImageFont.truetype(path, size)
+
     return ImageFont.load_default()
 
-def draw_scene(index, total):
-    img = Image.new("RGB", (W, H), (22, 30, 65))
-    d = ImageDraw.Draw(img)
 
-    # Background
-    d.rectangle((0, 900, W, H), fill=(35, 100, 70))
-    d.ellipse((520, 100, 650, 230), fill=(255, 215, 100))
+def run_command(command):
+    subprocess.run(command, check=True)
 
-    # Clouds
-    d.ellipse((80, 160, 220, 230), fill=(235, 240, 255))
-    d.ellipse((150, 140, 290, 230), fill=(235, 240, 255))
-
-    # Cartoon character
-    bounce = int(12 * math.sin(index * 1.5))
-    cx, cy = 360, 650 + bounce
-
-    # Body
-    d.rounded_rectangle(
-        (cx-110, cy+100, cx+110, cy+390),
-        radius=55, fill=(110, 90, 230)
-    )
-
-    # Head
-    d.ellipse(
-        (cx-125, cy-150, cx+125, cy+120),
-        fill=(255, 190, 135), outline=(60, 40, 35), width=5
-    )
-
-    # Hair
-    d.arc((cx-125, cy-170, cx+125, cy+50),
-          180, 360, fill=(35, 25, 20), width=28)
-
-    # Eyes
-    d.ellipse((cx-65, cy-50, cx-25, cy-5), fill="white")
-    d.ellipse((cx+25, cy-50, cx+65, cy-5), fill="white")
-    d.ellipse((cx-48, cy-35, cx-30, cy-10), fill="black")
-    d.ellipse((cx+42, cy-35, cx+60, cy-10), fill="black")
-
-    # Smile
-    d.arc((cx-45, cy+5, cx+45, cy+75),
-          0, 180, fill=(100, 30, 30), width=6)
-
-    # Story title
-    d.rounded_rectangle((35, 45, 685, 125),
-                        radius=25, fill=(90, 60, 180))
-    d.text((65, 65), "HINDI CARTOON STORY",
-           font=font(32), fill="white")
-
-    return img
 
 async def create_voice(text, filename):
     communicate = edge_tts.Communicate(text, VOICE)
     await communicate.save(filename)
 
+
+def draw_scene(index, title, line):
+    img = Image.new("RGB", (W, H), (30, 40, 85))
+    d = ImageDraw.Draw(img)
+
+    # Sky and ground
+    d.rectangle((0, 900, W, H), fill=(40, 125, 75))
+    d.ellipse((520, 100, 650, 230), fill=(255, 215, 100))
+
+    # Clouds
+    d.ellipse((70, 170, 220, 240), fill="white")
+    d.ellipse((140, 145, 280, 240), fill="white")
+
+    # Cartoon character
+    cx, cy = 360, 620 + (index % 2) * 12
+
+    # Body
+    d.rounded_rectangle(
+        (cx - 105, cy + 100, cx + 105, cy + 390),
+        radius=55,
+        fill=(115, 85, 225)
+    )
+
+    # Neck
+    d.rectangle((cx - 30, cy + 75, cx + 30, cy + 130),
+                fill=(255, 190, 135))
+
+    # Face
+    d.ellipse(
+        (cx - 125, cy - 150, cx + 125, cy + 120),
+        fill=(255, 190, 135),
+        outline=(55, 35, 30),
+        width=5
+    )
+
+    # Hair
+    d.arc(
+        (cx - 125, cy - 170, cx + 125, cy + 65),
+        180, 360,
+        fill=(35, 25, 20),
+        width=28
+    )
+
+    # Eyes
+    d.ellipse((cx - 65, cy - 50, cx - 25, cy - 5), fill="white")
+    d.ellipse((cx + 25, cy - 50, cx + 65, cy - 5), fill="white")
+    d.ellipse((cx - 48, cy - 35, cx - 30, cy - 10), fill="black")
+    d.ellipse((cx + 42, cy - 35, cx + 60, cy - 10), fill="black")
+
+    # Smile
+    d.arc(
+        (cx - 45, cy + 5, cx + 45, cy + 75),
+        0, 180,
+        fill=(100, 30, 30),
+        width=6
+    )
+
+    # Title
+    d.rounded_rectangle(
+        (30, 40, 690, 125),
+        radius=25,
+        fill=(90, 60, 180)
+    )
+    d.text((55, 62), title, font=get_font(38), fill="white")
+
+    # Subtitle background
+    d.rounded_rectangle(
+        (25, 1010, 695, 1220),
+        radius=25,
+        fill=(10, 10, 20)
+    )
+
+    # Wrap Hindi subtitle
+    words = line.split()
+    lines = []
+    current = ""
+
+    for word in words:
+        test = (current + " " + word).strip()
+        if d.textbbox((0, 0), test, font=get_font(32))[2] < 600:
+            current = test
+        else:
+            if current:
+                lines.append(current)
+            current = word
+
+    if current:
+        lines.append(current)
+
+    y = 1060
+    for subtitle in lines[:3]:
+        d.text((55, y), subtitle, font=get_font(32), fill="white")
+        y += 48
+
+    return img
+
+
+def get_duration(filename):
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            filename
+        ],
+        capture_output=True,
+        text=True,
+        check=True
+    )
+
+    return float(result.stdout.strip())
+
+
 def make_video():
-    story = random.choice(STORIES)
     os.makedirs("output", exist_ok=True)
 
-    audio_files = []
-    clips = []
+    story = random.choice(STORIES)
+    print("Selected story:", story["title"])
 
+    audio_files = []
+    durations = []
+
+    # Generate Hindi voice
     for i, line in enumerate(story["lines"]):
         audio = f"output/audio_{i}.mp3"
+
         asyncio.run(create_voice(line, audio))
+
         audio_files.append(audio)
+        durations.append(get_duration(audio))
 
-    with open("output/voice.txt", "w", encoding="utf-8") as f:
-        f.write("file '" + os.path.abspath(audio_files[0]) + "'\n")
-        for audio in audio_files[1:]:
-            f.write("file '" + os.path.abspath(audio) + "'\n")
-
-    subprocess.run([
-        "ffmpeg", "-y", "-f", "concat", "-safe", "0",
-        "-i", "output/voice.txt", "-c:a", "libmp3lame",
-        "output/voice.mp3"
-    ], check=True)
-
+    # Create cartoon images
     for i, line in enumerate(story["lines"]):
-        img = draw_scene(i, len(story["lines"]))
-        draw = ImageDraw.Draw(img)
-
-        # Subtitle background
-        draw.rounded_rectangle(
-            (35, 1030, 685, 1200),
-            radius=25, fill=(0, 0, 0)
-        )
-
-        # Hindi subtitle
-        draw.text((65, 1080), line,
-                  font=font(32), fill="white")
-
+        img = draw_scene(i, story["title"], line)
         img.save(f"output/frame_{i}.png")
 
-    # Create a simple slideshow video
+    # Create image slideshow
     with open("output/images.txt", "w", encoding="utf-8") as f:
-        for i in range(len(story["lines"])):
-            f.write(f"file '{os.path.abspath(f'output/frame_{i}.png')}'\n")
-            f.write("duration 4\n")
-        f.write(f"file '{os.path.abspath(f'output/frame_{len(story['lines'])-1}.png')}'\n")
+        for i, duration in enumerate(durations):
+            frame = os.path.abspath(f"output/frame_{i}.png")
+            f.write(f"file '{frame}'\n")
+            f.write(f"duration {duration:.3f}\n")
 
-    subprocess.run([
-        "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+        last_frame = os.path.abspath(
+            f"output/frame_{len(story['lines']) - 1}.png"
+        )
+        f.write(f"file '{last_frame}'\n")
+
+    # Combine voice files
+    with open("output/audio.txt", "w", encoding="utf-8") as f:
+        for audio in audio_files:
+            path = os.path.abspath(audio)
+            f.write(f"file '{path}'\n")
+
+    run_command([
+        "ffmpeg", "-y",
+        "-f", "concat",
+        "-safe", "0",
         "-i", "output/images.txt",
-        "-vf", f"fps={FPS},scale=720:1280,format=yuv420p",
-        "-t", "20", "output/cartoon_short.mp4"
-    ], check=True)
+        "-vsync", "vfr",
+        "-r", "24",
+        "-vf", "scale=720:1280,format=yuv420p",
+        "-c:v", "libx264",
+        "output/video.mp4"
+    ])
 
-    print("Video created:", story["title"])
+    run_command([
+        "ffmpeg", "-y",
+        "-f", "concat",
+        "-safe", "0",
+        "-i", "output/audio.txt",
+        "-c:a", "libmp3lame",
+        "output/voice.mp3"
+    ])
+
+    # Add Hindi voice to video
+    run_command([
+        "ffmpeg", "-y",
+        "-i", "output/video.mp4",
+        "-i", "output/voice.mp3",
+        "-c:v", "copy",
+        "-c:a", "aac",
+        "-shortest",
+        "-movflags", "+faststart",
+        "output/cartoon_short.mp4"
+    ])
+
+    print("SUCCESS! Cartoon Short created.")
+    print("File: output/cartoon_short.mp4")
+
 
 if __name__ == "__main__":
     make_video()
