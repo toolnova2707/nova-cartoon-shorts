@@ -1,4 +1,4 @@
-name: Nova Cartoon Automation
+name: NOVA 3D Cartoon Movie
 
 on:
   workflow_dispatch:
@@ -11,9 +11,9 @@ permissions:
 
 jobs:
   generate:
-    name: Generate Hindi Cartoon Short
+    name: Create 3D Cartoon Story
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -23,30 +23,29 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: "pip"
 
-      - name: Install FFmpeg and Hindi fonts
+      - name: Install Blender, FFmpeg and Hindi fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-core
+          sudo apt-get install -y blender ffmpeg fonts-noto-core
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Generate cartoon video
+      - name: Generate 3D cartoon episodes
         run: |
           python main.py
 
-      - name: Check generated video
+      - name: Check videos
         run: |
-          test -f output/cartoon_short.mp4
-          ls -lh output/cartoon_short.mp4
+          ls -lh output/
+          test -n "$(find output -name '*.mp4' -print -quit)"
 
-      - name: Upload generated video
+      - name: Upload all episodes
         uses: actions/upload-artifact@v4
         with:
-          name: nova-cartoon-short
-          path: output/cartoon_short.mp4
+          name: NOVA-3D-Cartoon-Episodes
+          path: output/*.mp4
           retention-days: 7
