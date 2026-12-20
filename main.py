@@ -1,173 +1,227 @@
 import os
-import math
+import sys
+import glob
 import subprocess
-import random
 from pathlib import Path
 
-OUTPUT = Path("output")
+ROOT = Path.cwd()
+OUTPUT = ROOT / "output"
 OUTPUT.mkdir(exist_ok=True)
 
 VIDEO = OUTPUT / "nova_cinematic_test.mp4"
-SCENE = Path("scene.py")
-RAW = OUTPUT / "silent.mp4"
 AUDIO = OUTPUT / "voice.mp3"
+RAW = OUTPUT / "silent.mp4"
+BLENDER_SCRIPT = ROOT / "scene.py"
 
-def run(cmd):
-    subprocess.run(cmd, check=True)
 
-def make_scene():
-    blender_code = r'''
-import bpy, math
+def run(command):
+    subprocess.run(command, check=True)
+
+
+def create_blender_script():
+    code = r'''
+import bpy
+import os
 from mathutils import Vector
 
-bpy.ops.object.select_all(action='SELECT')
+out = os.path.abspath("output")
+os.makedirs(out, exist_ok=True)
+
+bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.delete(use_global=False)
 
 scene = bpy.context.scene
-scene.render.engine = 'BLENDER_EEVEE'
-scene.eevee.taa_render_samples = 16
+
+# Compatible render engine
+engines = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
+if "BLENDER_EEVEE_NEXT" in engines:
+    scene.render.engine = "BLENDER_EEVEE_NEXT"
+else:
+    scene.render.engine = "BLENDER_EEVEE"
+
 scene.render.resolution_x = 720
 scene.render.resolution_y = 1280
 scene.render.resolution_percentage = 100
 scene.render.fps = 24
-scene.frame_end = 576
-scene.render.image_settings.file_format = 'FFMPEG'
-scene.render.ffmpeg.format = 'MPEG4'
-scene.render.ffmpeg.codec = 'H264'
-scene.render.filepath = "output/silent.mp4"
+scene.frame_start = 1
+scene.frame_end = 480
 
-def material(name, color, rough=0.8):
-    m=bpy.data.materials.new(name)
-    m.diffuse_color=(*color,1)
-    m.roughness=rough
+scene.render.image_settings.file_format = "FFMPEG"
+scene.render.ffmpeg.format = "MPEG4"
+scene.render.ffmpeg.codec = "H264"
+scene.render.ffmpeg.constant_rate_factor = "MEDIUM"
+scene.render.filepath = os.path.join(out, "silent")
+
+def mat(name, color):
+    m = bpy.data.materials.new(name)
+    m.diffuse_color = (*color, 1)
     return m
 
-green=material("Grass",(0.08,0.32,0.07))
-dark=material("Ant",(0.12,0.035,0.02))
-lime=material("Grasshopper",(0.25,0.65,0.08))
-red=material("Flower",(0.9,0.12,0.2))
-sky=material("Sky",(0.12,0.35,0.62))
-brown=material("Soil",(0.18,0.09,0.035))
-white=material("Eyes",(1,1,1))
-black=material("Pupils",(0.01,0.01,0.01))
+grass = mat("Green grass", (0.08, 0.3, 0.06))
+soil = mat("Earth", (0.18, 0.08, 0.035))
+antmat = mat("Ant dark brown", (0.12, 0.025, 0.015))
+hoppermat = mat("Grasshopper green", (0.3, 0.75, 0.08))
+white = mat("Eyes white", (1, 1, 1))
+black = mat("Pupils", (0.01, 0.01, 0.01))
+flower = mat("Pink flowers", (0.9, 0.08, 0.25))
 
-def ball(name, loc, scale, mat):
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12, location=loc)
-    o=bpy.context.object
-    o.name=name
-    o.scale=scale
-    o.data.materials.append(mat)
+def ball(name, loc, scale, material):
+    bpy.ops.mesh.primitive_uv_sphere_add(
+        segments=16, ring_count=12, location=loc
+    )
+    obj = bpy.context.object
+    obj.name = name
+    obj.scale = scale
+    obj.data.materials.append(material)
     bpy.ops.object.shade_smooth()
-    return o
+    return obj
 
-def cube(name, loc, scale, mat):
+def cube(name, loc, scale, material):
     bpy.ops.mesh.primitive_cube_add(size=1, location=loc)
-    o=bpy.context.object
-    o.name=name
-    o.dimensions=scale
-    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-    o.data.materials.append(mat)
-    return o
+    obj = bpy.context.object
+    obj.name = name
+    obj.dimensions = scale
+    bpy.ops.object.transform_apply(
+        location=False, rotation=False, scale=True
+    )
+    obj.data.materials.append(material)
+    return obj
 
-def cylinder(name, a, b, radius, mat):
-    mid=(Vector(a)+Vector(b))/2
-    d=Vector(b)-Vector(a)
-    bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=radius, depth=d.length, location=mid)
-    o=bpy.context.object
-    o.rotation_mode='QUATERNION'
-    o.rotation_quaternion=d.to_track_quat('Z','Y')
-    o.data.materials.append(mat)
-    return o
+def rod(name, a, b, radius, material):
+    direction = Vector(b) - Vector(a)
+    middle = (Vector(a) + Vector(b)) / 2
+    bpy.ops.mesh.primitive_cylinder_add(
+        vertices=10,
+        radius=radius,
+        depth=direction.length,
+        location=middle
+    )
+    obj = bpy.context.object
+    obj.name = name
+    obj.rotation_mode = "QUATERNION"
+    obj.rotation_quaternion = direction.to_track_quat("Z", "Y")
+    obj.data.materials.append(material)
+    return obj
 
-# World and floor
-scene.world.color=(0.08,0.08,0.08)
-cube("Earth",(0,0,-0.4),(30,30,0.8),brown)
-cube("Grass",(0,0,0.05),(30,30,0.15),green)
+# Environment
+cube("Ground", (0, 0, -0.35), (25, 25, 0.7), soil)
+cube("Grass layer", (0, 0, 0.03), (25, 25, 0.12), grass)
 
-# Background trees
-for x in [-6,-4,4,6]:
-    cylinder("Tree trunk",(x,5,0),(x,5,2.5),0.25,brown)
-    ball("Tree top",(x,5,3),(1.3,1.2,1.5),green)
+for x in [-6, -4, 4, 6]:
+    rod("Tree trunk", (x, 5, 0), (x, 5, 2.7), 0.25, soil)
+    ball("Tree crown", (x, 5, 3), (1.2, 1.2, 1.4), grass)
 
-# Flowers
-for x in [-4,3,5]:
-    cylinder("Stem",(x,1,0),(x,1,0.9),0.06,green)
-    ball("Flower",(x,1,1),(0.35,0.35,0.25),red)
+for x in [-4, 3, 5]:
+    rod("Flower stem", (x, 1, 0), (x, 1, 0.8), 0.04, grass)
+    ball("Flower", (x, 1, 0.9), (0.3, 0.3, 0.18), flower)
 
-def ant():
-    parts=[]
-    parts.append(ball("Ant body",(-1,0,1),(0.42,0.32,0.35),dark))
-    parts.append(ball("Ant chest",(-0.45,0,1.1),(0.28,0.3,0.3),dark))
-    parts.append(ball("Ant head",(0.05,0,1.2),(0.38,0.34,0.38),dark))
-    for y in [-0.18,0.18]:
-        ball("Eye",(0.25,y,1.38),(0.12,0.09,0.13),white)
-        ball("Pupil",(0.31,y*1.25,1.39),(0.05,0.04,0.06),black)
-    for y in [-1,1]:
-        cylinder("Antenna",(0.05,y*0.2,1.5),(0.25,y*0.35,1.9),0.035,dark)
-        for z in [0.9,1.1]:
-            cylinder("Leg",(-0.5,y*0.18,z),(-0.8,y*0.45,z-0.3),0.045,dark)
-            cylinder("Leg",(-0.8,y*0.45,z-0.3),(-1,y*0.5,z-0.45),0.04,dark)
-    return parts
+# Ant character
+ball("Ant abdomen", (-1.2, 0, 1), (0.42, 0.32, 0.35), antmat)
+ball("Ant middle", (-0.55, 0, 1.1), (0.28, 0.28, 0.3), antmat)
+ball("Ant head", (0, 0, 1.2), (0.36, 0.34, 0.36), antmat)
 
-def hopper():
-    ball("Hopper body",(1,0,1.4),(0.7,0.28,0.3),lime)
-    ball("Hopper head",(1.65,0,1.55),(0.32,0.3,0.32),lime)
-    for y in [-0.18,0.18]:
-        ball("Hopper eye",(1.78,y,1.7),(0.1,0.08,0.12),white)
-        ball("Pupil",(1.83,y*1.3,1.71),(0.04,0.03,0.05),black)
-        cylinder("Long leg",(0.8,y,1.3),(0.4,y*2,0.35),0.07,lime)
-        cylinder("Long leg",(0.4,y*2,0.35),(1.1,y*2,0.12),0.05,lime)
-    cylinder("Antenna",(1.7,0,1.8),(1.85,0.1,2.2),0.025,lime)
-    ball("Wing",(0.9,-0.28,1.65),(0.55,0.1,0.16),material("Wing",(0.55,0.8,0.25)))
+for y in [-0.2, 0.2]:
+    ball("Ant eye", (0.2, y, 1.35), (0.11, 0.09, 0.12), white)
+    ball("Ant pupil", (0.27, y * 1.3, 1.36), (0.045, 0.04, 0.05), black)
 
-ant()
-hopper()
+for y in [-1, 1]:
+    rod("Ant antenna", (0, y * 0.18, 1.5), (0.25, y * 0.28, 1.9), 0.035, antmat)
+    rod("Ant leg", (-0.5, y * 0.18, 0.95), (-0.8, y * 0.4, 0.5), 0.045, antmat)
+    rod("Ant leg", (-0.8, y * 0.4, 0.5), (-1, y * 0.45, 0.15), 0.04, antmat)
+    rod("Ant leg", (-0.6, y * 0.18, 0.95), (-0.4, y * 0.4, 0.5), 0.045, antmat)
+
+# Grasshopper character
+ball("Hopper body", (1.2, 0, 1.35), (0.65, 0.28, 0.28), hoppermat)
+ball("Hopper head", (1.8, 0, 1.5), (0.32, 0.3, 0.32), hoppermat)
+
+for y in [-0.2, 0.2]:
+    ball("Hopper eye", (1.9, y, 1.65), (0.1, 0.08, 0.12), white)
+    ball("Hopper pupil", (1.95, y * 1.3, 1.66), (0.04, 0.035, 0.05), black)
+    rod("Hopper leg", (1, y, 1.2), (0.55, y * 2, 0.35), 0.065, hoppermat)
+    rod("Hopper leg", (0.55, y * 2, 0.35), (1.1, y * 2, 0.12), 0.045, hoppermat)
+
+rod("Hopper antenna", (1.8, 0, 1.8), (2, 0.1, 2.2), 0.025, hoppermat)
+ball("Hopper wing", (1.1, -0.27, 1.6), (0.5, 0.08, 0.14), grass)
 
 # Camera
-bpy.ops.object.camera_add(location=(0,-12,5))
-cam=bpy.context.object
-scene.camera=cam
-cam.data.lens=42
+bpy.ops.object.camera_add(location=(0, -11, 4))
+camera = bpy.context.object
+scene.camera = camera
+camera.data.lens = 42
 
-def look_at(obj, target):
-    obj.rotation_euler=(Vector(target)-obj.location).to_track_quat('-Z','Y').to_euler()
+def aim(obj, target):
+    obj.rotation_euler = (
+        Vector(target) - obj.location
+    ).to_track_quat("-Z", "Y").to_euler()
 
-# Three cinematic camera shots
-shots=[
-    (1,190,(0,-12,5),(0,0,1)),
-    (191,380,(-2,-8,3),(-0.5,0,1.2)),
-    (381,576,(2,-7,3.5),(0.5,0,1.2))
+# Camera movements and changing shots
+shots = [
+    (1, 160, (0, -12, 4.5), (0, 0, 1)),
+    (161, 320, (-2, -8, 2.8), (-0.5, 0, 1.2)),
+    (321, 480, (2, -8, 3), (0.8, 0, 1.3))
 ]
-for start,end,pos,target in shots:
-    cam.location=pos
-    look_at(cam,target)
-    cam.keyframe_insert(data_path="location",frame=start)
-    cam.keyframe_insert(data_path="rotation_euler",frame=start)
-    cam.location=(pos[0]+0.4,pos[1]+0.3,pos[2]+0.1)
-    look_at(cam,target)
-    cam.keyframe_insert(data_path="location",frame=end)
-    cam.keyframe_insert(data_path="rotation_euler",frame=end)
+
+for start, end, pos, target in shots:
+    camera.location = pos
+    aim(camera, target)
+    camera.keyframe_insert(data_path="location", frame=start)
+    camera.keyframe_insert(data_path="rotation_euler", frame=start)
+
+    camera.location = (pos[0] + 0.3, pos[1] + 0.3, pos[2] + 0.1)
+    aim(camera, target)
+    camera.keyframe_insert(data_path="location", frame=end)
+    camera.keyframe_insert(data_path="rotation_euler", frame=end)
 
 # Lighting
-bpy.ops.object.light_add(type='AREA', location=(-4,-5,9))
-light=bpy.context.object
-light.data.energy=1500
-light.data.shape='DISK'
-light.data.size=7
-look_at(light,(0,0,0))
+bpy.ops.object.light_add(type="AREA", location=(-4, -5, 8))
+light = bpy.context.object
+light.data.energy = 1500
+light.data.shape = "DISK"
+light.data.size = 7
+aim(light, (0, 0, 0))
 
-scene.view_settings.view_transform='Standard'
-scene.render.image_settings.color_mode='RGB'
+scene.render.image_settings.color_mode = "RGB"
+scene.render.filepath = os.path.join(out, "silent")
 scene.frame_set(1)
+
+print("Starting animation render...")
 bpy.ops.render.render(animation=True)
+
+# Verify Blender created a video
+candidates = [
+    os.path.join(out, f)
+    for f in os.listdir(out)
+    if f.startswith("silent") and f.endswith(".mp4")
+]
+if not candidates:
+    raise RuntimeError("Blender render finished but silent MP4 was not found.")
+
+candidates.sort(key=os.path.getsize, reverse=True)
+final_silent = os.path.join(out, "silent.mp4")
+if candidates[0] != final_silent:
+    os.replace(candidates[0], final_silent)
+
+if os.path.getsize(final_silent) < 10000:
+    raise RuntimeError("Rendered video is unexpectedly small.")
+
+print("BLENDER VIDEO READY:", final_silent)
 '''
-    SCENE.write_text(blender_code)
+    BLENDER_SCRIPT.write_text(code, encoding="utf-8")
+
 
 def main():
-    make_scene()
+    create_blender_script()
 
-    run(["blender", "-b", "--python", str(SCENE)])
+    print("Checking Blender...")
+    run(["blender", "--version"])
 
+    print("Rendering 3D cartoon...")
+    run(["blender", "-b", "--python", str(BLENDER_SCRIPT)])
+
+    if not RAW.exists():
+        raise RuntimeError("Blender did not create output/silent.mp4")
+
+    print("Creating Hindi narration...")
     narration = (
         "Ek hare bhare jungle mein ek mehnati cheenti rehti thi. "
         "Woh roz apne liye khana jama karti thi. "
@@ -176,16 +230,17 @@ def main():
         "Cheenti ne kaha, mushkil waqt kabhi bhi aa sakta hai!"
     )
 
-    try:
-        run([
-            "edge-tts",
-            "--voice", "hi-IN-MadhurNeural",
-            "--text", narration,
-            "--write-media", str(AUDIO)
-        ])
-    except Exception as e:
-        raise RuntimeError("Hindi voice generate nahi hui: " + str(e))
+    run([
+        sys.executable, "-m", "edge_tts",
+        "--voice", "hi-IN-MadhurNeural",
+        "--text", narration,
+        "--write-media", str(AUDIO)
+    ])
 
+    if not AUDIO.exists():
+        raise RuntimeError("Hindi voice file was not created")
+
+    print("Combining video and voice...")
     run([
         "ffmpeg", "-y",
         "-i", str(RAW),
@@ -200,7 +255,12 @@ def main():
         "-movflags", "+faststart",
         str(VIDEO)
     ])
-    print("VIDEO READY:", VIDEO)
+
+    if not VIDEO.exists() or VIDEO.stat().st_size < 10000:
+        raise RuntimeError("Final video was not created correctly")
+
+    print("SUCCESS:", VIDEO)
+
 
 if __name__ == "__main__":
     main()
