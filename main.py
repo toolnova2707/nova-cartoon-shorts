@@ -1,290 +1,398 @@
-import asyncio
 import math
 import os
 import shutil
 import subprocess
-import wave
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
-import edge_tts
 
-ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "output"
-FRAMES = OUT / "frames"
+# =========================
+# NOVA CINEMATIC SHORTS
+# =========================
 
 W, H = 720, 1280
 FPS = 12
-VOICE = "hi-IN-MadhurNeural"
 
-STORY = (
-    "Ek hare bhare jungle mein ek mehnati cheenti rehti thi. "
-    "Woh roz apne liye khana jama karti thi. "
-    "Ek tiddi din bhar gaati aur masti karti thi. "
-    "Cheenti ne use samjhaya, lekin tiddi nahi maani. "
-    "Phir ek din jungle mein tez baarish shuru ho gayi. "
-    "Tiddi ko ab apni galti ka ehsaas hua."
-)
+ROOT = Path(__file__).parent
+OUT = ROOT / "output"
+FRAMES = OUT / "frames"
 
-SCENES = [
-    "Ek jungle mein rehti thi ek mehnati cheenti",
-    "Cheenti roz apne liye khana jama karti",
-    "Tiddi gaati aur masti karti rehti",
-    "Phir jungle mein tez baarish shuru hui",
-    "Tiddi ko apni galti ka ehsaas hua"
+OUT.mkdir(exist_ok=True)
+FRAMES.mkdir(exist_ok=True)
+
+VIDEO = OUT / "NOVA_CINEMATIC_SHORT.mp4"
+VOICE = OUT / "voice.wav"
+
+STORY = [
+    "एक घने हरे जंगल में एक मेहनती चींटी रहती थी।",
+    "वह हर दिन अपने लिए खाना इकट्ठा करती थी।",
+    "वहीं पास में एक तिड्डा गाना गाता और मस्ती करता रहता था।",
+    "वह चींटी को देखकर हँसता और कहता, इतना काम क्यों करती हो?",
+    "चींटी ने कहा, आने वाले समय के लिए तैयारी करना जरूरी है।",
+    "कुछ दिनों बाद जंगल में ठंडी हवाएँ चलने लगीं।",
+    "तिड्डे को खाने के लिए कुछ भी नहीं मिला।",
+    "वह भूखा और परेशान होकर चींटी के घर पहुँचा।",
+    "चींटी ने उसे खाना दिया और समझाया कि मेहनत कभी बेकार नहीं जाती।",
+    "उस दिन तिड्डे ने भी मेहनत और तैयारी करना सीख लिया।"
 ]
 
-def run(args):
-    subprocess.run(args, check=True, cwd=ROOT)
+CAPTIONS = [
+    "एक घने जंगल में...",
+    "एक मेहनती चींटी रहती थी।",
+    "वह रोज खाना जमा करती थी।",
+    "लेकिन तिड्डा बस गाता रहता था!",
+    "चींटी ने उसे समझाया...",
+    "फिर मौसम बदल गया...",
+    "तिड्डे के पास खाना नहीं था!",
+    "वह चींटी के घर पहुँचा।",
+    "चींटी ने उसकी मदद की।",
+    "सीख: मेहनत कभी बेकार नहीं जाती!"
+]
 
-def get_font(size, bold=False):
-    paths = [
-        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"
-        if bold else
+
+def run(command):
+    subprocess.run(command, check=True)
+
+
+def get_font(size):
+    candidates = [
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-        if bold else
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     ]
-    for path in paths:
+
+    for path in candidates:
         if os.path.exists(path):
-            return ImageFont.truetype(path, size)
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                pass
+
     return ImageFont.load_default()
 
-FONT = get_font(35, True)
-SMALL = get_font(25, True)
 
-def background(frame, rainy=False):
+FONT_TITLE = get_font(48)
+FONT_CAPTION = get_font(34)
+FONT_SMALL = get_font(25)
+
+
+def make_voice():
+    print("Generating Hindi narration...")
+
+    engine = shutil.which("espeak-ng")
+
+    if not engine:
+        raise RuntimeError("espeak-ng is missing. Check workflow installation.")
+
+    narration = " ".join(STORY)
+
+    run([
+        engine,
+        "-v", "hi",
+        "-s", "138",
+        "-p", "48",
+        "-a", "170",
+        "-w", str(VOICE),
+        narration
+    ])
+
+    if not VOICE.exists() or VOICE.stat().st_size < 1000:
+        raise RuntimeError("Hindi voice file was not generated.")
+
+    print("Hindi narration ready.")
+
+
+def gradient_background():
     img = Image.new("RGB", (W, H))
-    pix = img.load()
+    pixels = img.load()
+
+    top = (25, 75, 105)
+    bottom = (110, 160, 75)
 
     for y in range(H):
         t = y / H
-        if rainy:
-            c = (
-                int(28 + 20*t),
-                int(55 + 25*t),
-                int(90 + 20*t)
-            )
-        else:
-            c = (
-                int(75 - 25*t),
-                int(155 - 40*t),
-                int(205 - 35*t)
-            )
+        color = tuple(
+            int(top[i] * (1 - t) + bottom[i] * t)
+            for i in range(3)
+        )
         for x in range(W):
-            pix[x, y] = c
-
-    d = ImageDraw.Draw(img)
-
-    # Sun
-    if not rainy:
-        d.ellipse((530, 100, 640, 210), fill=(255, 210, 90))
-
-    # Forest trees
-    for x, height in [(45, 360), (160, 440), (550, 400), (660, 350)]:
-        d.rectangle(
-            (x-18, H-height, x+18, H-180),
-            fill=(95, 60, 35)
-        )
-        for ox, oy, r in [(0,0,90),(-35,40,65),(40,45,70)]:
-            cy = H-height+oy
-            d.ellipse(
-                (x+ox-r, cy-r, x+ox+r, cy+r),
-                fill=(25, 105, 50)
-            )
-
-    d.rectangle((0, H-220, W, H), fill=(45, 105, 48))
-
-    # Grass details
-    for x in range(0, W, 28):
-        d.line(
-            (x, H-215, x-8, H-235),
-            fill=(95, 160, 65),
-            width=4
-        )
-
-    if rainy:
-        for i in range(75):
-            x = (i*97 + frame*13) % W
-            y = (i*53 + frame*29) % H
-            d.line((x,y,x-10,y+28), fill=(165,205,235), width=3)
+            pixels[x, y] = color
 
     return img
 
-def draw_ant(d, x, y, step):
-    # Animated walking legs
-    swing = math.sin(step * 0.5) * 13
+
+def draw_tree(draw, x, y, scale=1):
+    draw.rectangle(
+        (x - 18 * scale, y, x + 18 * scale, y + 180 * scale),
+        fill=(95, 55, 30)
+    )
+
+    for ox, oy, r in [
+        (0, -35, 75),
+        (-45, 5, 55),
+        (45, 5, 55),
+        (0, 35, 60)
+    ]:
+        draw.ellipse(
+            (
+                x + (ox-r) * scale,
+                y + (oy-r) * scale,
+                x + (ox+r) * scale,
+                y + (oy+r) * scale
+            ),
+            fill=(30, 115, 48)
+        )
+
+
+def draw_ant(draw, x, y, step=0):
+    # Legs
+    swing = math.sin(step * 0.18) * 13
 
     for side in [-1, 1]:
-        for i in range(3):
-            lx = x - 15 + i*18
-            d.line(
-                (lx, y+15, lx-18+side*swing, y+52),
-                fill=(80, 30, 20), width=7
-            )
-            d.line(
-                (lx-18+side*swing, y+52,
-                 lx-28+side*swing, y+75),
-                fill=(80, 30, 20), width=6
-            )
+        draw.line(
+            (x - 12, y + 20, x - 35, y + 42 + swing * side),
+            fill=(35, 20, 18), width=7
+        )
+        draw.line(
+            (x + 10, y + 20, x + 35, y + 42 - swing * side),
+            fill=(35, 20, 18), width=7
+        )
+        draw.line(
+            (x, y + 20, x + side * 15, y + 48 + swing),
+            fill=(35, 20, 18), width=7
+        )
 
     # Body
-    d.ellipse((x-65,y-5,x-5,y+55), fill=(145,55,35))
-    d.ellipse((x-15,y+5,x+22,y+45), fill=(120,40,25))
-    d.ellipse((x+10,y-10,x+70,y+50), fill=(155,65,40))
+    draw.ellipse((x - 45, y - 5, x - 5, y + 35), fill=(155, 45, 30))
+    draw.ellipse((x - 8, y + 2, x + 25, y + 32), fill=(190, 55, 35))
+    draw.ellipse((x + 18, y - 13, x + 55, y + 22), fill=(180, 45, 30))
 
     # Eyes
-    d.ellipse((x+43,y+1,x+54,y+13), fill="white")
-    d.ellipse((x+47,y+3,x+52,y+10), fill="black")
+    draw.ellipse((x + 39, y - 5, x + 47, y + 3), fill="white")
+    draw.ellipse((x + 43, y - 3, x + 47, y + 1), fill="black")
 
     # Antennae
-    d.line((x+35,y-7,x+25,y-38), fill=(60,30,20), width=5)
-    d.line((x+48,y-8,x+55,y-38), fill=(60,30,20), width=5)
+    draw.line((x + 37, y - 12, x + 28, y - 35), fill=(40, 20, 15), width=4)
+    draw.line((x + 45, y - 12, x + 51, y - 34), fill=(40, 20, 15), width=4)
 
-def draw_hopper(d, x, y, step):
-    jump = abs(math.sin(step*0.15))*24
 
-    y -= int(jump)
+def draw_grasshopper(draw, x, y, step=0):
+    swing = math.sin(step * 0.16) * 12
 
-    # Legs
-    d.line((x-30,y+20,x-75,y+65), fill=(25,80,20), width=10)
-    d.line((x-75,y+65,x-5,y+90), fill=(25,80,20), width=7)
-    d.line((x+10,y+20,x+40,y+75), fill=(25,80,20), width=8)
+    # Long legs
+    draw.line(
+        (x - 5, y + 20, x - 55, y + 70 + swing),
+        fill=(30, 90, 35), width=9
+    )
+    draw.line(
+        (x + 8, y + 20, x + 55, y + 65 - swing),
+        fill=(30, 90, 35), width=9
+    )
 
-    # Body and head
-    d.ellipse((x-65,y-10,x+45,y+45), fill=(75,175,55))
-    d.ellipse((x+25,y-35,x+90,y+35), fill=(90,190,60))
-    d.ellipse((x+58,y-25,x+73,y-9), fill="white")
-    d.ellipse((x+64,y-22,x+71,y-11), fill="black")
+    # Body
+    draw.ellipse((x - 35, y - 5, x + 38, y + 35), fill=(80, 190, 65))
+    draw.ellipse((x + 15, y - 30, x + 58, y + 12), fill=(100, 210, 75))
+
+    # Wing
+    draw.ellipse((x - 15, y - 3, x + 35, y + 22), fill=(150, 220, 100))
+
+    # Eye
+    draw.ellipse((x + 42, y - 20, x + 51, y - 10), fill="white")
+    draw.ellipse((x + 46, y - 18, x + 50, y - 12), fill="black")
 
     # Antennae
-    d.line((x+55,y-32,x+45,y-70), fill=(35,100,25), width=4)
-    d.line((x+72,y-32,x+88,y-68), fill=(35,100,25), width=4)
+    draw.line((x + 40, y - 27, x + 22, y - 58), fill=(35, 90, 30), width=4)
+    draw.line((x + 48, y - 27, x + 58, y - 55), fill=(35, 90, 30), width=4)
 
-def draw_caption(img, text):
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle(
-        (35, 75, W-35, 190),
-        radius=24,
-        fill=(10, 20, 25)
+
+def draw_scene(index, frame):
+    img = gradient_background()
+    draw = ImageDraw.Draw(img)
+
+    # Sun
+    draw.ellipse((520, 90, 640, 210), fill=(255, 210, 90))
+
+    # Background trees
+    draw_tree(draw, 100, 410, 1.0)
+    draw_tree(draw, 620, 390, 0.9)
+    draw_tree(draw, 360, 450, 0.7)
+
+    # Ground
+    draw.rectangle((0, 870, W, H), fill=(65, 125, 45))
+
+    # Grass
+    for x in range(0, W, 35):
+        draw.line((x, 900, x - 12, 870), fill=(35, 100, 35), width=5)
+
+    # Small flowers
+    for x in [80, 180, 520, 640]:
+        draw.ellipse((x, 920, x + 18, 938), fill=(255, 220, 80))
+        draw.ellipse((x + 5, 925, x + 13, 933), fill=(255, 120, 80))
+
+    # Characters move according to scene
+    ant_x = 180 + int(25 * math.sin(frame * 0.05))
+    hopper_x = 510 + int(35 * math.sin(frame * 0.06))
+
+    if index in [0, 1, 2, 3, 4]:
+        draw_ant(draw, ant_x, 790, frame)
+
+    if index in [2, 3, 4, 5, 6, 7, 8, 9]:
+        draw_grasshopper(draw, hopper_x, 790, frame)
+
+    if index >= 5:
+        # Cold weather effect
+        for i in range(18):
+            sx = (i * 83 + frame * 3) % W
+            sy = (i * 97 + frame * 5) % 820
+            draw.ellipse((sx, sy, sx + 7, sy + 7), fill=(220, 240, 255))
+
+        # Cooler sky overlay
+        overlay = Image.new("RGBA", (W, H), (35, 65, 110, 35))
+        img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+        draw = ImageDraw.Draw(img)
+
+    # Scene-specific action
+    if index == 7:
+        draw.rounded_rectangle(
+            (390, 650, 660, 860),
+            radius=25,
+            fill=(115, 70, 35),
+            outline=(70, 40, 20),
+            width=8
+        )
+        draw.rectangle((440, 710, 610, 860), fill=(70, 40, 25))
+
+    # Title
+    if index == 0:
+        draw.text((35, 55), "CHEENTI AUR TIDDA", font=FONT_TITLE, fill="white",
+                  stroke_width=3, stroke_fill=(20, 40, 20))
+
+    # Caption panel
+    caption = CAPTIONS[index]
+    draw.rounded_rectangle(
+        (25, 1040, 695, 1165),
+        radius=25,
+        fill=(10, 20, 30),
+        outline=(255, 220, 100),
+        width=3
     )
-    box = d.textbbox((0,0), text, font=SMALL)
-    text_w = box[2]-box[0]
-    d.text(
-        ((W-text_w)//2, 112),
-        text,
-        font=SMALL,
-        fill="white"
+
+    box = draw.textbbox((0, 0), caption, font=FONT_CAPTION)
+    text_width = box[2] - box[0]
+    tx = max(35, (W - text_width) // 2)
+
+    draw.text(
+        (tx, 1075),
+        caption,
+        font=FONT_CAPTION,
+        fill=(255, 245, 210),
+        stroke_width=1,
+        stroke_fill=(0, 0, 0)
     )
 
-def make_frame(frame, total):
-    scene_duration = total / len(SCENES)
-    scene = min(int(frame / scene_duration), len(SCENES)-1)
-    local = frame - scene*scene_duration
+    # Small channel branding
+    draw.text(
+        (25, 1210),
+        "NOVA TECH DAILYX 5",
+        font=FONT_SMALL,
+        fill=(255, 255, 255)
+    )
 
-    rainy = scene >= 3
-    img = background(frame, rainy)
-    d = ImageDraw.Draw(img)
-
-    # Character positions change by scene
-    ant_x = int(190 + 140*math.sin(local/scene_duration*math.pi))
-    hopper_x = int(500 - 80*math.sin(local/scene_duration*math.pi))
-
-    if scene == 0:
-        draw_ant(d, ant_x, 920, frame)
-        draw_hopper(d, hopper_x, 920, frame)
-    elif scene == 1:
-        draw_ant(d, ant_x, 920, frame)
-        d.ellipse((ant_x-100, 1000, ant_x-55, 1040),
-                  fill=(170,120,55))
-    elif scene == 2:
-        draw_ant(d, 170, 920, frame)
-        draw_hopper(d, hopper_x, 920, frame)
-    elif scene == 3:
-        draw_ant(d, 190, 920, frame)
-        draw_hopper(d, 500, 920, frame)
-    else:
-        draw_ant(d, 230, 920, frame)
-        draw_hopper(d, 460, 920, frame)
-
-    draw_caption(img, SCENES[scene])
     return img
 
-async def make_voice():
-    audio = OUT / "voice.mp3"
-    tts = edge_tts.Communicate(STORY, VOICE)
-    await tts.save(str(audio))
-    if not audio.exists() or audio.stat().st_size < 1000:
-        raise RuntimeError("Voice generation failed")
-    return audio
 
-def duration_seconds(ffprobe, audio):
+def get_audio_duration():
     result = subprocess.run(
         [
-            ffprobe, "-v", "error",
+            "ffprobe", "-v", "error",
             "-show_entries", "format=duration",
             "-of", "default=noprint_wrappers=1:nokey=1",
-            str(audio)
+            str(VOICE)
         ],
-        capture_output=True, text=True, check=True
-    )
-    return float(result.stdout.strip())
-
-def main():
-    OUT.mkdir(exist_ok=True)
-    if FRAMES.exists():
-        shutil.rmtree(FRAMES)
-    FRAMES.mkdir(parents=True)
-
-    ffmpeg = shutil.which("ffmpeg")
-    ffprobe = shutil.which("ffprobe")
-    if not ffmpeg or not ffprobe:
-        raise RuntimeError("FFmpeg or FFprobe is missing")
-
-    print("Generating Hindi voice...")
-    audio = asyncio.run(make_voice())
-
-    duration = duration_seconds(ffprobe, audio)
-    total = max(1, math.ceil(duration * FPS))
-
-    print("Rendering animated scenes:", total, "frames")
-
-    for frame in range(total):
-        img = make_frame(frame, total)
-        img.save(FRAMES / f"frame_{frame:05d}.jpg", quality=88)
-
-        if frame % 24 == 0:
-            print("Rendered", frame, "/", total)
-
-    video = OUT / "NOVA_CINEMATIC_SHORT.mp4"
-
-    print("Creating final MP4...")
-    subprocess.run(
-        [
-            ffmpeg, "-y",
-            "-framerate", str(FPS),
-            "-i", str(FRAMES / "frame_%05d.jpg"),
-            "-i", str(audio),
-            "-map", "0:v:0",
-            "-map", "1:a:0",
-            "-c:v", "libx264",
-            "-preset", "ultrafast",
-            "-crf", "25",
-            "-pix_fmt", "yuv420p",
-            "-c:a", "aac",
-            "-b:a", "128k",
-            "-shortest",
-            "-movflags", "+faststart",
-            str(video)
-        ],
+        capture_output=True,
+        text=True,
         check=True
     )
 
-    if not video.exists() or video.stat().st_size < 10000:
-        raise RuntimeError("Final video was not generated")
+    return max(10, float(result.stdout.strip()))
 
-    print("SUCCESS:", video)
+
+def make_frames(duration):
+    print("Creating cinematic animated scenes...")
+
+    total_frames = int(duration * FPS)
+
+    for old in FRAMES.glob("*.jpg"):
+        old.unlink()
+
+    for frame in range(total_frames):
+        progress = frame / max(1, total_frames)
+        index = min(9, int(progress * 10))
+
+        img = draw_scene(index, frame)
+
+        # Gentle camera zoom
+        zoom = 1.0 + 0.025 * math.sin(frame * 0.025)
+        nw = int(W * zoom)
+        nh = int(H * zoom)
+
+        img = img.resize((nw, nh), Image.Resampling.LANCZOS)
+
+        left = (nw - W) // 2
+        top = (nh - H) // 2
+
+        img = img.crop((left, top, left + W, top + H))
+
+        img.save(
+            FRAMES / f"frame_{frame:05d}.jpg",
+            quality=88
+        )
+
+        if frame % 60 == 0:
+            print(f"Rendered {frame}/{total_frames} frames")
+
+
+def make_video():
+    print("Combining animation and narration...")
+
+    run([
+        "ffmpeg", "-y",
+        "-framerate", str(FPS),
+        "-start_number", "0",
+        "-i", str(FRAMES / "frame_%05d.jpg"),
+        "-i", str(VOICE),
+        "-map", "0:v:0",
+        "-map", "1:a:0",
+        "-vf", "scale=720:1280,format=yuv420p",
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-crf", "24",
+        "-c:a", "aac",
+        "-b:a", "128k",
+        "-shortest",
+        "-movflags", "+faststart",
+        str(VIDEO)
+    ])
+
+    if not VIDEO.exists() or VIDEO.stat().st_size < 10000:
+        raise RuntimeError("Final video was not created correctly.")
+
+    print("VIDEO READY:", VIDEO)
+
+
+def main():
+    print("NOVA CINEMATIC SHORTS STARTED")
+
+    make_voice()
+
+    duration = get_audio_duration()
+    print("Narration duration:", round(duration, 2), "seconds")
+
+    make_frames(duration)
+    make_video()
+
+    print("SUCCESS! Download the video from GitHub Actions Artifacts.")
+
 
 if __name__ == "__main__":
     main()
