@@ -1,398 +1,245 @@
+import bpy
 import math
 import os
-import shutil
-import subprocess
-from pathlib import Path
+from mathutils import Vector
 
-from PIL import Image, ImageDraw, ImageFont
+# NOVA 3D CINEMATIC TEST
+# Output: output/NOVA_3D_TEST.mp4
 
-# =========================
-# NOVA CINEMATIC SHORTS
-# =========================
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete(use_global=False)
 
-W, H = 720, 1280
-FPS = 12
+scene = bpy.context.scene
+scene.render.engine = "BLENDER_EEVEE_NEXT"
 
-ROOT = Path(__file__).parent
-OUT = ROOT / "output"
-FRAMES = OUT / "frames"
+scene.render.resolution_x = 1080
+scene.render.resolution_y = 1920
+scene.render.resolution_percentage = 100
+scene.render.fps = 30
+scene.frame_start = 1
+scene.frame_end = 90
 
-OUT.mkdir(exist_ok=True)
-FRAMES.mkdir(exist_ok=True)
+scene.render.image_settings.file_format = "PNG"
+scene.render.image_settings.color_mode = "RGBA"
 
-VIDEO = OUT / "NOVA_CINEMATIC_SHORT.mp4"
-VOICE = OUT / "voice.wav"
+scene.render.resolution_percentage = 50
 
-STORY = [
-    "एक घने हरे जंगल में एक मेहनती चींटी रहती थी।",
-    "वह हर दिन अपने लिए खाना इकट्ठा करती थी।",
-    "वहीं पास में एक तिड्डा गाना गाता और मस्ती करता रहता था।",
-    "वह चींटी को देखकर हँसता और कहता, इतना काम क्यों करती हो?",
-    "चींटी ने कहा, आने वाले समय के लिए तैयारी करना जरूरी है।",
-    "कुछ दिनों बाद जंगल में ठंडी हवाएँ चलने लगीं।",
-    "तिड्डे को खाने के लिए कुछ भी नहीं मिला।",
-    "वह भूखा और परेशान होकर चींटी के घर पहुँचा।",
-    "चींटी ने उसे खाना दिया और समझाया कि मेहनत कभी बेकार नहीं जाती।",
-    "उस दिन तिड्डे ने भी मेहनत और तैयारी करना सीख लिया।"
-]
+scene.world.color = (0.025, 0.04, 0.07)
 
-CAPTIONS = [
-    "एक घने जंगल में...",
-    "एक मेहनती चींटी रहती थी।",
-    "वह रोज खाना जमा करती थी।",
-    "लेकिन तिड्डा बस गाता रहता था!",
-    "चींटी ने उसे समझाया...",
-    "फिर मौसम बदल गया...",
-    "तिड्डे के पास खाना नहीं था!",
-    "वह चींटी के घर पहुँचा।",
-    "चींटी ने उसकी मदद की।",
-    "सीख: मेहनत कभी बेकार नहीं जाती!"
-]
+def material(name, color, metallic=0, roughness=0.55):
+    mat = bpy.data.materials.new(name)
+    mat.diffuse_color = (*color, 1)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    bsdf.inputs["Base Color"].default_value = (*color, 1)
+    bsdf.inputs["Metallic"].default_value = metallic
+    bsdf.inputs["Roughness"].default_value = roughness
+    return mat
 
+green = material("Forest Green", (0.035, 0.22, 0.055))
+leaf = material("Leaf Green", (0.08, 0.38, 0.07))
+red = material("Ant Red", (0.55, 0.075, 0.035))
+dark = material("Ant Dark", (0.12, 0.025, 0.015))
+grass = material("Grasshopper Green", (0.20, 0.55, 0.08))
+eye = material("Eyes", (0.005, 0.005, 0.005))
+white = material("Eye White", (0.95, 0.95, 0.85))
+brown = material("Tree Bark", (0.16, 0.065, 0.025))
 
-def run(command):
-    subprocess.run(command, check=True)
-
-
-def get_font(size):
-    candidates = [
-        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-    ]
-
-    for path in candidates:
-        if os.path.exists(path):
-            try:
-                return ImageFont.truetype(path, size)
-            except Exception:
-                pass
-
-    return ImageFont.load_default()
-
-
-FONT_TITLE = get_font(48)
-FONT_CAPTION = get_font(34)
-FONT_SMALL = get_font(25)
-
-
-def make_voice():
-    print("Generating Hindi narration...")
-
-    engine = shutil.which("espeak-ng")
-
-    if not engine:
-        raise RuntimeError("espeak-ng is missing. Check workflow installation.")
-
-    narration = " ".join(STORY)
-
-    run([
-        engine,
-        "-v", "hi",
-        "-s", "138",
-        "-p", "48",
-        "-a", "170",
-        "-w", str(VOICE),
-        narration
-    ])
-
-    if not VOICE.exists() or VOICE.stat().st_size < 1000:
-        raise RuntimeError("Hindi voice file was not generated.")
-
-    print("Hindi narration ready.")
-
-
-def gradient_background():
-    img = Image.new("RGB", (W, H))
-    pixels = img.load()
-
-    top = (25, 75, 105)
-    bottom = (110, 160, 75)
-
-    for y in range(H):
-        t = y / H
-        color = tuple(
-            int(top[i] * (1 - t) + bottom[i] * t)
-            for i in range(3)
-        )
-        for x in range(W):
-            pixels[x, y] = color
-
-    return img
-
-
-def draw_tree(draw, x, y, scale=1):
-    draw.rectangle(
-        (x - 18 * scale, y, x + 18 * scale, y + 180 * scale),
-        fill=(95, 55, 30)
+def uv_sphere(name, location, scale, mat):
+    bpy.ops.mesh.primitive_uv_sphere_add(
+        segments=32,
+        ring_count=20,
+        location=location
     )
+    obj = bpy.context.object
+    obj.name = name
+    obj.scale = scale
+    bpy.ops.object.shade_smooth()
+    obj.data.materials.append(mat)
+    return obj
 
-    for ox, oy, r in [
-        (0, -35, 75),
-        (-45, 5, 55),
-        (45, 5, 55),
-        (0, 35, 60)
-    ]:
-        draw.ellipse(
-            (
-                x + (ox-r) * scale,
-                y + (oy-r) * scale,
-                x + (ox+r) * scale,
-                y + (oy+r) * scale
-            ),
-            fill=(30, 115, 48)
+def cylinder(name, start, end, radius, mat):
+    direction = Vector(end) - Vector(start)
+    midpoint = (Vector(start) + Vector(end)) / 2
+    bpy.ops.mesh.primitive_cylinder_add(
+        vertices=16,
+        radius=radius,
+        depth=direction.length,
+        location=midpoint
+    )
+    obj = bpy.context.object
+    obj.name = name
+    obj.rotation_mode = "QUATERNION"
+    obj.rotation_quaternion = direction.to_track_quat("Z", "Y")
+    obj.data.materials.append(mat)
+    return obj
+
+# Forest floor
+bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, 0))
+ground = bpy.context.object
+ground.name = "Forest Ground"
+ground.data.materials.append(green)
+
+# Trees
+for x, y, height in [
+    (-5, 5, 7), (5, 6, 8), (-6, -2, 6),
+    (6, -3, 7), (-3, 10, 9), (4, 12, 8)
+]:
+    cylinder(
+        "Tree Trunk",
+        (x, y, 0),
+        (x, y, height),
+        0.35,
+        brown
+    )
+    for z in [height - 1, height, height + 1]:
+        uv_sphere(
+            "Tree Crown",
+            (x, y, z),
+            (1.7, 1.7, 1.5),
+            leaf
         )
 
+# Ant character
+ant_x = -1.4
+ant_y = 0
 
-def draw_ant(draw, x, y, step=0):
-    # Legs
-    swing = math.sin(step * 0.18) * 13
+uv_sphere("Ant Head", (ant_x + 0.55, ant_y, 1.15), (0.48, 0.43, 0.43), red)
+uv_sphere("Ant Thorax", (ant_x, ant_y, 1.05), (0.35, 0.34, 0.35), dark)
+uv_sphere("Ant Abdomen", (ant_x - 0.62, ant_y, 1.1), (0.58, 0.48, 0.45), red)
 
-    for side in [-1, 1]:
-        draw.line(
-            (x - 12, y + 20, x - 35, y + 42 + swing * side),
-            fill=(35, 20, 18), width=7
-        )
-        draw.line(
-            (x + 10, y + 20, x + 35, y + 42 - swing * side),
-            fill=(35, 20, 18), width=7
-        )
-        draw.line(
-            (x, y + 20, x + side * 15, y + 48 + swing),
-            fill=(35, 20, 18), width=7
-        )
-
-    # Body
-    draw.ellipse((x - 45, y - 5, x - 5, y + 35), fill=(155, 45, 30))
-    draw.ellipse((x - 8, y + 2, x + 25, y + 32), fill=(190, 55, 35))
-    draw.ellipse((x + 18, y - 13, x + 55, y + 22), fill=(180, 45, 30))
-
-    # Eyes
-    draw.ellipse((x + 39, y - 5, x + 47, y + 3), fill="white")
-    draw.ellipse((x + 43, y - 3, x + 47, y + 1), fill="black")
-
-    # Antennae
-    draw.line((x + 37, y - 12, x + 28, y - 35), fill=(40, 20, 15), width=4)
-    draw.line((x + 45, y - 12, x + 51, y - 34), fill=(40, 20, 15), width=4)
-
-
-def draw_grasshopper(draw, x, y, step=0):
-    swing = math.sin(step * 0.16) * 12
-
-    # Long legs
-    draw.line(
-        (x - 5, y + 20, x - 55, y + 70 + swing),
-        fill=(30, 90, 35), width=9
+for side in [-1, 1]:
+    uv_sphere(
+        "Ant Eye",
+        (ant_x + 0.82, side * 0.28, 1.30),
+        (0.13, 0.12, 0.15),
+        white
     )
-    draw.line(
-        (x + 8, y + 20, x + 55, y + 65 - swing),
-        fill=(30, 90, 35), width=9
+    uv_sphere(
+        "Ant Pupil",
+        (ant_x + 0.91, side * 0.32, 1.30),
+        (0.055, 0.055, 0.07),
+        eye
+    )
+    cylinder(
+        "Ant Antenna",
+        (ant_x + 0.55, side * 0.18, 1.5),
+        (ant_x + 0.35, side * 0.3, 1.95),
+        0.035,
+        dark
     )
 
-    # Body
-    draw.ellipse((x - 35, y - 5, x + 38, y + 35), fill=(80, 190, 65))
-    draw.ellipse((x + 15, y - 30, x + 58, y + 12), fill=(100, 210, 75))
+    for i in range(3):
+        start = (ant_x - 0.05, side * 0.2, 1.0)
+        end = (ant_x - 0.35 + i * 0.2, side * 0.7, 0.45)
+        cylinder("Ant Leg", start, end, 0.055, dark)
 
-    # Wing
-    draw.ellipse((x - 15, y - 3, x + 35, y + 22), fill=(150, 220, 100))
+# Grasshopper character
+gx, gy = 1.5, 0
 
-    # Eye
-    draw.ellipse((x + 42, y - 20, x + 51, y - 10), fill="white")
-    draw.ellipse((x + 46, y - 18, x + 50, y - 12), fill="black")
+uv_sphere("Grasshopper Body", (gx, gy, 1.1), (0.8, 0.3, 0.28), grass)
+uv_sphere("Grasshopper Head", (gx + 0.72, gy, 1.35), (0.38, 0.34, 0.38), grass)
+uv_sphere("Grasshopper Wing", (gx, -0.15, 1.35), (0.55, 0.18, 0.12), leaf)
 
-    # Antennae
-    draw.line((x + 40, y - 27, x + 22, y - 58), fill=(35, 90, 30), width=4)
-    draw.line((x + 48, y - 27, x + 58, y - 55), fill=(35, 90, 30), width=4)
-
-
-def draw_scene(index, frame):
-    img = gradient_background()
-    draw = ImageDraw.Draw(img)
-
-    # Sun
-    draw.ellipse((520, 90, 640, 210), fill=(255, 210, 90))
-
-    # Background trees
-    draw_tree(draw, 100, 410, 1.0)
-    draw_tree(draw, 620, 390, 0.9)
-    draw_tree(draw, 360, 450, 0.7)
-
-    # Ground
-    draw.rectangle((0, 870, W, H), fill=(65, 125, 45))
-
-    # Grass
-    for x in range(0, W, 35):
-        draw.line((x, 900, x - 12, 870), fill=(35, 100, 35), width=5)
-
-    # Small flowers
-    for x in [80, 180, 520, 640]:
-        draw.ellipse((x, 920, x + 18, 938), fill=(255, 220, 80))
-        draw.ellipse((x + 5, 925, x + 13, 933), fill=(255, 120, 80))
-
-    # Characters move according to scene
-    ant_x = 180 + int(25 * math.sin(frame * 0.05))
-    hopper_x = 510 + int(35 * math.sin(frame * 0.06))
-
-    if index in [0, 1, 2, 3, 4]:
-        draw_ant(draw, ant_x, 790, frame)
-
-    if index in [2, 3, 4, 5, 6, 7, 8, 9]:
-        draw_grasshopper(draw, hopper_x, 790, frame)
-
-    if index >= 5:
-        # Cold weather effect
-        for i in range(18):
-            sx = (i * 83 + frame * 3) % W
-            sy = (i * 97 + frame * 5) % 820
-            draw.ellipse((sx, sy, sx + 7, sy + 7), fill=(220, 240, 255))
-
-        # Cooler sky overlay
-        overlay = Image.new("RGBA", (W, H), (35, 65, 110, 35))
-        img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
-        draw = ImageDraw.Draw(img)
-
-    # Scene-specific action
-    if index == 7:
-        draw.rounded_rectangle(
-            (390, 650, 660, 860),
-            radius=25,
-            fill=(115, 70, 35),
-            outline=(70, 40, 20),
-            width=8
-        )
-        draw.rectangle((440, 710, 610, 860), fill=(70, 40, 25))
-
-    # Title
-    if index == 0:
-        draw.text((35, 55), "CHEENTI AUR TIDDA", font=FONT_TITLE, fill="white",
-                  stroke_width=3, stroke_fill=(20, 40, 20))
-
-    # Caption panel
-    caption = CAPTIONS[index]
-    draw.rounded_rectangle(
-        (25, 1040, 695, 1165),
-        radius=25,
-        fill=(10, 20, 30),
-        outline=(255, 220, 100),
-        width=3
+for side in [-1, 1]:
+    uv_sphere(
+        "Grasshopper Eye",
+        (gx + 0.88, side * 0.25, 1.48),
+        (0.13, 0.10, 0.15),
+        white
+    )
+    uv_sphere(
+        "Grasshopper Pupil",
+        (gx + 0.96, side * 0.29, 1.48),
+        (0.05, 0.04, 0.07),
+        eye
+    )
+    cylinder(
+        "Grasshopper Antenna",
+        (gx + 0.75, side * 0.12, 1.7),
+        (gx + 0.5, side * 0.25, 2.2),
+        0.025,
+        grass
+    )
+    cylinder(
+        "Grasshopper Leg",
+        (gx - 0.15, side * 0.2, 1.0),
+        (gx - 0.7, side * 0.65, 0.35),
+        0.07,
+        grass
     )
 
-    box = draw.textbbox((0, 0), caption, font=FONT_CAPTION)
-    text_width = box[2] - box[0]
-    tx = max(35, (W - text_width) // 2)
+# Cinematic lighting
+bpy.ops.object.light_add(type="AREA", location=(0, -5, 9))
+key = bpy.context.object
+key.name = "Cinematic Key Light"
+key.data.energy = 1800
+key.data.shape = "DISK"
+key.data.size = 8
+key.rotation_euler = (math.radians(25), 0, 0)
 
-    draw.text(
-        (tx, 1075),
-        caption,
-        font=FONT_CAPTION,
-        fill=(255, 245, 210),
-        stroke_width=1,
-        stroke_fill=(0, 0, 0)
-    )
+bpy.ops.object.light_add(type="AREA", location=(-5, 3, 5))
+fill = bpy.context.object
+fill.data.energy = 900
+fill.data.color = (0.25, 0.55, 1.0)
+fill.data.size = 6
 
-    # Small channel branding
-    draw.text(
-        (25, 1210),
-        "NOVA TECH DAILYX 5",
-        font=FONT_SMALL,
-        fill=(255, 255, 255)
-    )
+bpy.ops.object.light_add(type="AREA", location=(4, 4, 6))
+rim = bpy.context.object
+rim.data.energy = 1500
+rim.data.color = (1.0, 0.55, 0.18)
+rim.data.size = 5
 
-    return img
+# Camera
+bpy.ops.object.camera_add(location=(0, -10, 4.2))
+camera = bpy.context.object
+scene.camera = camera
+camera.data.lens = 42
 
+target = Vector((0, 0, 1.1))
+direction = target - camera.location
+camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
-def get_audio_duration():
-    result = subprocess.run(
-        [
-            "ffprobe", "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            str(VOICE)
-        ],
-        capture_output=True,
-        text=True,
-        check=True
-    )
+camera.location.x = -0.5
+camera.keyframe_insert(data_path="location", frame=1)
+camera.location.x = 0.5
+camera.keyframe_insert(data_path="location", frame=90)
 
-    return max(10, float(result.stdout.strip()))
+# Camera focus
+camera.data.dof.use_dof = True
+camera.data.dof.focus_distance = 10
+camera.data.dof.aperture_fstop = 4
 
+# Animation
+for obj in bpy.data.objects:
+    if obj.name in ["Ant Head", "Grasshopper Head"]:
+        original = obj.location.copy()
+        obj.location.z = original.z - 0.08
+        obj.keyframe_insert(data_path="location", frame=1)
+        obj.location.z = original.z + 0.08
+        obj.keyframe_insert(data_path="location", frame=45)
+        obj.location.z = original.z - 0.08
+        obj.keyframe_insert(data_path="location", frame=90)
 
-def make_frames(duration):
-    print("Creating cinematic animated scenes...")
+# Render settings
+scene.render.image_settings.file_format = "PNG"
+scene.render.filepath = "//frame_"
+scene.render.resolution_percentage = 50
+scene.render.film_transparent = False
 
-    total_frames = int(duration * FPS)
+scene.view_settings.view_transform = "AgX"
 
-    for old in FRAMES.glob("*.jpg"):
-        old.unlink()
+# Output folders
+root = os.getcwd()
+output = os.path.join(root, "output")
+os.makedirs(output, exist_ok=True)
 
-    for frame in range(total_frames):
-        progress = frame / max(1, total_frames)
-        index = min(9, int(progress * 10))
+scene.render.filepath = os.path.join(output, "frame_")
+scene.render.image_settings.file_format = "PNG"
 
-        img = draw_scene(index, frame)
+print("NOVA 3D SCENE READY")
+print("Rendering frames...")
 
-        # Gentle camera zoom
-        zoom = 1.0 + 0.025 * math.sin(frame * 0.025)
-        nw = int(W * zoom)
-        nh = int(H * zoom)
+bpy.ops.render.render(animation=True)
 
-        img = img.resize((nw, nh), Image.Resampling.LANCZOS)
-
-        left = (nw - W) // 2
-        top = (nh - H) // 2
-
-        img = img.crop((left, top, left + W, top + H))
-
-        img.save(
-            FRAMES / f"frame_{frame:05d}.jpg",
-            quality=88
-        )
-
-        if frame % 60 == 0:
-            print(f"Rendered {frame}/{total_frames} frames")
-
-
-def make_video():
-    print("Combining animation and narration...")
-
-    run([
-        "ffmpeg", "-y",
-        "-framerate", str(FPS),
-        "-start_number", "0",
-        "-i", str(FRAMES / "frame_%05d.jpg"),
-        "-i", str(VOICE),
-        "-map", "0:v:0",
-        "-map", "1:a:0",
-        "-vf", "scale=720:1280,format=yuv420p",
-        "-c:v", "libx264",
-        "-preset", "veryfast",
-        "-crf", "24",
-        "-c:a", "aac",
-        "-b:a", "128k",
-        "-shortest",
-        "-movflags", "+faststart",
-        str(VIDEO)
-    ])
-
-    if not VIDEO.exists() or VIDEO.stat().st_size < 10000:
-        raise RuntimeError("Final video was not created correctly.")
-
-    print("VIDEO READY:", VIDEO)
-
-
-def main():
-    print("NOVA CINEMATIC SHORTS STARTED")
-
-    make_voice()
-
-    duration = get_audio_duration()
-    print("Narration duration:", round(duration, 2), "seconds")
-
-    make_frames(duration)
-    make_video()
-
-    print("SUCCESS! Download the video from GitHub Actions Artifacts.")
-
-
-if __name__ == "__main__":
-    main()
+print("3D RENDER COMPLETE")
