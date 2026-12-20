@@ -1,14 +1,19 @@
-
 name: Nova Cartoon Automation
 
 on:
   workflow_dispatch:
+
   schedule:
     - cron: "0 3 * * *"
 
+permissions:
+  contents: read
+
 jobs:
   generate:
+    name: Generate Hindi Cartoon Short
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -18,21 +23,28 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
 
-      - name: Install FFmpeg
+      - name: Install FFmpeg and Hindi fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y ffmpeg fonts-noto-core
 
-      - name: Install dependencies
+      - name: Install Python dependencies
         run: |
+          python -m pip install --upgrade pip
           pip install -r requirements.txt
 
       - name: Generate cartoon video
         run: |
           python main.py
 
-      - name: Save generated video
+      - name: Check generated video
+        run: |
+          test -f output/cartoon_short.mp4
+          ls -lh output/cartoon_short.mp4
+
+      - name: Upload generated video
         uses: actions/upload-artifact@v4
         with:
           name: nova-cartoon-short
