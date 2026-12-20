@@ -1,13 +1,13 @@
-import asyncio
 import os
 import random
+import asyncio
 import subprocess
-import textwrap
 import edge_tts
 
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 720, 1280
+FPS = 24
 VOICE = "hi-IN-MadhurNeural"
 
 STORIES = [
@@ -15,16 +15,16 @@ STORIES = [
         "title": "ईमानदार लड़का",
         "lines": [
             "एक गांव में रोहन नाम का लड़का रहता था।",
-            "एक दिन उसे रास्ते में पैसों से भरा बैग मिला।",
+            "एक दिन उसे पैसों से भरा बैग मिला।",
             "उसने बैग उसके असली मालिक को लौटा दिया।",
-            "मालिक ने उसकी ईमानदारी की खूब तारीफ की।",
+            "मालिक ने उसकी ईमानदारी की तारीफ की।",
             "सीख: ईमानदारी सबसे बड़ी दौलत है।"
         ]
     },
     {
         "title": "जादुई पेड़",
         "lines": [
-            "एक जंगल में एक छोटा सा पेड़ था।",
+            "एक जंगल में छोटा सा पेड़ था।",
             "कोई भी उसे पानी नहीं देता था।",
             "एक बच्ची रोज उसे पानी देने लगी।",
             "कुछ दिनों बाद पेड़ पर सुंदर फल आ गए।",
@@ -37,11 +37,27 @@ STORIES = [
             "एक चींटी रोज मेहनत से खाना जमा करती थी।",
             "टिड्डा उसका मजाक उड़ाता था।",
             "फिर सर्दियों का मौसम आ गया।",
-            "चींटी के पास खाने के लिए सब कुछ था।",
+            "चींटी के पास खाने के लिए खाना था।",
             "सीख: मेहनत कभी बेकार नहीं जाती।"
         ]
     }
 ]
+
+
+def run_command(command):
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        text=True
+    )
+
+    if result.returncode != 0:
+        print("COMMAND FAILED:")
+        print(" ".join(command))
+        print(result.stderr)
+        raise RuntimeError("Video generation failed")
+
+    return result
 
 
 def get_font(size):
@@ -57,20 +73,28 @@ def get_font(size):
     return ImageFont.load_default()
 
 
-def run_command(command):
-    subprocess.run(command, check=True)
-
-
 async def create_voice(text, filename):
-    communicate = edge_tts.Communicate(text, VOICE)
-    await communicate.save(filename)
+    voice = edge_tts.Communicate(text, VOICE)
+    await voice.save(filename)
 
 
-def draw_scene(index, title, line):
+def get_duration(filename):
+    result = run_command([
+        "ffprobe",
+        "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1",
+        filename
+    ])
+
+    return float(result.stdout.strip())
+
+
+def draw_scene(title, line, index):
     img = Image.new("RGB", (W, H), (30, 40, 85))
     d = ImageDraw.Draw(img)
 
-    # Sky and ground
+    # Background
     d.rectangle((0, 900, W, H), fill=(40, 125, 75))
     d.ellipse((520, 100, 650, 230), fill=(255, 215, 100))
 
@@ -78,8 +102,9 @@ def draw_scene(index, title, line):
     d.ellipse((70, 170, 220, 240), fill="white")
     d.ellipse((140, 145, 280, 240), fill="white")
 
-    # Cartoon character
-    cx, cy = 360, 620 + (index % 2) * 12
+    # Character
+    cx = 360
+    cy = 620 + (index % 2) * 12
 
     # Body
     d.rounded_rectangle(
@@ -87,10 +112,6 @@ def draw_scene(index, title, line):
         radius=55,
         fill=(115, 85, 225)
     )
-
-    # Neck
-    d.rectangle((cx - 30, cy + 75, cx + 30, cy + 130),
-                fill=(255, 190, 135))
 
     # Face
     d.ellipse(
@@ -122,7 +143,7 @@ def draw_scene(index, title, line):
         width=6
     )
 
-    # Title
+    # Story title
     d.rounded_rectangle(
         (30, 40, 690, 125),
         radius=25,
@@ -137,13 +158,14 @@ def draw_scene(index, title, line):
         fill=(10, 10, 20)
     )
 
-    # Wrap Hindi subtitle
+    # Subtitle wrapping
     words = line.split()
     lines = []
     current = ""
 
     for word in words:
         test = (current + " " + word).strip()
+
         if d.textbbox((0, 0), test, font=get_font(32))[2] < 600:
             current = test
         else:
@@ -155,27 +177,12 @@ def draw_scene(index, title, line):
         lines.append(current)
 
     y = 1060
+
     for subtitle in lines[:3]:
         d.text((55, y), subtitle, font=get_font(32), fill="white")
         y += 48
 
     return img
-
-
-def get_duration(filename):
-    result = subprocess.run(
-        [
-            "ffprobe", "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            filename
-        ],
-        capture_output=True,
-        text=True,
-        check=True
-    )
-
-    return float(result.stdout.strip())
 
 
 def make_video():
@@ -187,7 +194,7 @@ def make_video():
     audio_files = []
     durations = []
 
-    # Generate Hindi voice
+    # Generate Hindi narration
     for i, line in enumerate(story["lines"]):
         audio = f"output/audio_{i}.mp3"
 
@@ -196,40 +203,57 @@ def make_video():
         audio_files.append(audio)
         durations.append(get_duration(audio))
 
-    # Create cartoon images
+    # Generate cartoon images
     for i, line in enumerate(story["lines"]):
-        img = draw_scene(i, story["title"], line)
+        img = draw_scene(story["title"], line, i)
         img.save(f"output/frame_{i}.png")
 
-    # Create image slideshow
-    with open("output/images.txt", "w", encoding="utf-8") as f:
-        for i, duration in enumerate(durations):
-            frame = os.path.abspath(f"output/frame_{i}.png")
-            f.write(f"file '{frame}'\n")
-            f.write(f"duration {duration:.3f}\n")
+    # Make individual video scenes
+    scene_files = []
 
-        last_frame = os.path.abspath(
-            f"output/frame_{len(story['lines']) - 1}.png"
-        )
-        f.write(f"file '{last_frame}'\n")
+    for i, duration in enumerate(durations):
+        scene = f"output/scene_{i}.mp4"
+        frame = f"output/frame_{i}.png"
 
-    # Combine voice files
-    with open("output/audio.txt", "w", encoding="utf-8") as f:
-        for audio in audio_files:
-            path = os.path.abspath(audio)
+        run_command([
+            "ffmpeg", "-y",
+            "-loop", "1",
+            "-framerate", str(FPS),
+            "-i", frame,
+            "-t", str(duration),
+            "-vf", "scale=720:1280,format=yuv420p",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-r", str(FPS),
+            "-an",
+            scene
+        ])
+
+        scene_files.append(scene)
+
+    # Join all video scenes
+    with open("output/scenes.txt", "w", encoding="utf-8") as f:
+        for scene in scene_files:
+            path = os.path.abspath(scene)
             f.write(f"file '{path}'\n")
 
     run_command([
         "ffmpeg", "-y",
         "-f", "concat",
         "-safe", "0",
-        "-i", "output/images.txt",
-        "-vsync", "vfr",
-        "-r", "24",
-        "-vf", "scale=720:1280,format=yuv420p",
+        "-i", "output/scenes.txt",
         "-c:v", "libx264",
+        "-preset", "ultrafast",
+        "-pix_fmt", "yuv420p",
+        "-an",
         "output/video.mp4"
     ])
+
+    # Join narration
+    with open("output/audio.txt", "w", encoding="utf-8") as f:
+        for audio in audio_files:
+            path = os.path.abspath(audio)
+            f.write(f"file '{path}'\n")
 
     run_command([
         "ffmpeg", "-y",
@@ -240,7 +264,7 @@ def make_video():
         "output/voice.mp3"
     ])
 
-    # Add Hindi voice to video
+    # Add narration to video
     run_command([
         "ffmpeg", "-y",
         "-i", "output/video.mp4",
@@ -252,8 +276,8 @@ def make_video():
         "output/cartoon_short.mp4"
     ])
 
-    print("SUCCESS! Cartoon Short created.")
-    print("File: output/cartoon_short.mp4")
+    print("SUCCESS! Video created.")
+    print("output/cartoon_short.mp4")
 
 
 if __name__ == "__main__":
