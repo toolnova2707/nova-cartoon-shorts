@@ -1,284 +1,302 @@
 import os
-import random
+import sys
+import json
 import asyncio
 import subprocess
+from pathlib import Path
+
 import edge_tts
 
-from PIL import Image, ImageDraw, ImageFont
+ROOT = Path(__file__).parent
+OUT = ROOT / "output"
+OUT.mkdir(exist_ok=True)
 
-W, H = 720, 1280
-FPS = 24
 VOICE = "hi-IN-MadhurNeural"
+FPS = 12
+WIDTH = 360
+HEIGHT = 640
 
 STORIES = [
     {
-        "title": "ईमानदार लड़का",
-        "lines": [
-            "एक गांव में रोहन नाम का लड़का रहता था।",
-            "एक दिन उसे पैसों से भरा बैग मिला।",
-            "उसने बैग उसके असली मालिक को लौटा दिया।",
-            "मालिक ने उसकी ईमानदारी की तारीफ की।",
-            "सीख: ईमानदारी सबसे बड़ी दौलत है।"
-        ]
+        "title": "Cheenti aur Tiddi - Part 1",
+        "text": "Ek hare bhare jungle mein ek chhoti si cheenti rehti thi. Woh roz subah uthkar khana jama karti thi. Usi jungle mein ek tiddi bhi rehti thi. Tiddi sara din gaane gaati aur masti karti. Ek din usne cheenti ko dekha aur hanskar boli, are cheenti, itni mehnat kyun karti ho? Abhi toh mausam kitna suhana hai. Cheenti ne muskurakar jawab diya, aane wale samay ke liye taiyari zaroori hai. Lekin tiddi uski baat sunkar phir gaane lagi."
     },
     {
-        "title": "जादुई पेड़",
-        "lines": [
-            "एक जंगल में छोटा सा पेड़ था।",
-            "कोई भी उसे पानी नहीं देता था।",
-            "एक बच्ची रोज उसे पानी देने लगी।",
-            "कुछ दिनों बाद पेड़ पर सुंदर फल आ गए।",
-            "सीख: छोटी कोशिश बड़ा बदलाव लाती है।"
-        ]
+        "title": "Cheenti aur Tiddi - Part 2",
+        "text": "Din beetne lage aur jungle mein thandi hawa chalne lagi. Cheenti apne ghar mein khana jama kar chuki thi. Usne apne ghar ko bhi surakshit bana liya tha. Lekin tiddi ab bhi gaane aur khelne mein lagi thi. Ek shaam aasman mein kaale baadal chha gaye. Tez hawa chalne lagi aur baarish shuru ho gayi. Tiddi ko pehli baar ehsaas hua ki usne khane ka koi intezam nahi kiya. Woh pareshaan hokar cheenti ke ghar ki taraf chal padi."
     },
     {
-        "title": "मेहनती चींटी",
-        "lines": [
-            "एक चींटी रोज मेहनत से खाना जमा करती थी।",
-            "टिड्डा उसका मजाक उड़ाता था।",
-            "फिर सर्दियों का मौसम आ गया।",
-            "चींटी के पास खाने के लिए खाना था।",
-            "सीख: मेहनत कभी बेकार नहीं जाती।"
-        ]
+        "title": "Cheenti aur Tiddi - Part 3",
+        "text": "Baarish lagataar ho rahi thi. Tiddi thand se kaanp rahi thi aur use bahut bhook lagi thi. Woh cheenti ke chhote se ghar ke darwaze par pahunchi. Usne dheere se darwaza khatkhataya. Cheenti bahar aayi toh tiddi ne kaha, mujhe maaf kar do. Maine tumhari baat nahi maani. Mere paas khane ko kuch nahi hai. Kya tum meri madad kar sakti ho? Cheenti ne tiddi ki baat dhyan se suni aur use andar bula liya."
+    },
+    {
+        "title": "Cheenti aur Tiddi - Part 4",
+        "text": "Cheenti ne tiddi ko garam khana diya aur use aaram karne ki jagah di. Tiddi ko apni galti samajh aa gayi. Usne wada kiya ki ab woh bhi mehnat karegi aur mushkil samay ke liye taiyari karegi. Agli subah dono ne milkar khana jama kiya aur jungle ko saaf kiya. Ab dono achhe dost ban gaye the. Tiddi ne seekha ki sirf aaj ke maze ke baare mein nahi, kal ki taiyari ke baare mein bhi sochna chahiye. Kahani ki seekh: samay par mehnat karna zaroori hai."
     }
 ]
 
 
-def run_command(command):
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True
+BLENDER_SCRIPT = r'''
+import bpy
+import math
+import os
+
+part = __PART__
+frames = __FRAMES__
+fps = 12
+
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete(use_global=False)
+
+def material(name, color, roughness=0.8):
+    m = bpy.data.materials.new(name)
+    m.diffuse_color = (*color, 1)
+    m.roughness = roughness
+    return m
+
+GREEN = material("Leaf Green", (0.12, 0.48, 0.12))
+DARK_GREEN = material("Dark Green", (0.04, 0.25, 0.08))
+RED = material("Ant Red", (0.75, 0.12, 0.08))
+DARK_RED = material("Ant Dark", (0.35, 0.04, 0.03))
+YELLOW = material("Grasshopper Yellow", (0.65, 0.8, 0.12))
+WOOD = material("Tree Brown", (0.28, 0.12, 0.05))
+GROUND = material("Ground", (0.18, 0.38, 0.12))
+WHITE = material("Eye White", (1, 1, 1))
+BLACK = material("Eye Black", (0.01, 0.01, 0.01))
+BLUE = material("Rain Blue", (0.15, 0.35, 0.7))
+ORANGE = material("Sun Orange", (1, 0.55, 0.08))
+
+def uv(name, loc, scale, mat, parent=None):
+    bpy.ops.mesh.primitive_uv_sphere_add(
+        segments=16, ring_count=12, location=loc
     )
+    o = bpy.context.object
+    o.name = name
+    o.scale = scale
+    o.data.materials.append(mat)
+    if parent:
+        o.parent = parent
+    return o
 
-    if result.returncode != 0:
-        print("COMMAND FAILED:")
-        print(" ".join(command))
-        print(result.stderr)
-        raise RuntimeError("Video generation failed")
+def cylinder(name, loc, radius, depth, mat, parent=None):
+    bpy.ops.mesh.primitive_cylinder_add(
+        vertices=12, radius=radius, depth=depth, location=loc
+    )
+    o = bpy.context.object
+    o.name = name
+    o.data.materials.append(mat)
+    if parent:
+        o.parent = parent
+    return o
 
-    return result
+def cone(name, loc, radius, depth, mat):
+    bpy.ops.mesh.primitive_cone_add(
+        vertices=12, radius1=radius, radius2=0, depth=depth,
+        location=loc
+    )
+    o = bpy.context.object
+    o.name = name
+    o.data.materials.append(mat)
+    return o
 
+def make_tree(x, y, size=1):
+    cylinder("Tree trunk", (x, y, 1.2*size),
+             0.22*size, 2.4*size, WOOD)
+    uv("Tree leaves", (x, y, 2.7*size),
+       (1.0*size, 0.8*size, 1.2*size), GREEN)
+    uv("Tree leaves top", (x, y, 3.5*size),
+       (0.7*size, 0.65*size, 0.8*size), DARK_GREEN)
 
-def get_font(size):
-    paths = [
-        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-    ]
+def make_character(name, x, mat, ant=False):
+    root = bpy.data.objects.new(name + " movement", None)
+    bpy.context.collection.objects.link(root)
+    root.location = (x, 0, 0)
 
-    for path in paths:
-        if os.path.exists(path):
-            return ImageFont.truetype(path, size)
+    if ant:
+        uv("Ant body", (0, 0, 1.0), (0.48, 0.35, 0.38), RED, root)
+        uv("Ant middle", (0.48, 0, 1.12), (0.25, 0.25, 0.25), DARK_RED, root)
+        uv("Ant head", (0.82, 0, 1.42), (0.38, 0.32, 0.34), RED, root)
+        for side in [-1, 1]:
+            uv("Ant eye", (0.94, -0.27, 1.53 + side*0.08),
+               (0.12, 0.08, 0.13), WHITE, root)
+            uv("Ant pupil", (0.98, -0.34, 1.54 + side*0.08),
+               (0.05, 0.035, 0.06), BLACK, root)
+            cylinder("Ant leg", (0.25, side*0.3, 0.65),
+                     0.045, 0.75, DARK_RED, root)
+            cylinder("Ant leg", (0.65, side*0.3, 0.65),
+                     0.045, 0.75, DARK_RED, root)
+        for side in [-1, 1]:
+            cylinder("Ant antenna", (0.9, side*0.12, 1.88),
+                     0.025, 0.55, DARK_RED, root)
+    else:
+        uv("Grasshopper body", (0, 0, 1.15),
+           (0.55, 0.3, 0.32), YELLOW, root)
+        uv("Grasshopper head", (0.5, 0, 1.45),
+           (0.34, 0.3, 0.35), GREEN, root)
+        for side in [-1, 1]:
+            uv("Grasshopper eye", (0.62, -0.25, 1.55+side*0.07),
+               (0.12, 0.08, 0.13), WHITE, root)
+            uv("Grasshopper pupil", (0.66, -0.31, 1.56+side*0.07),
+               (0.05, 0.035, 0.06), BLACK, root)
+            cylinder("Grasshopper leg", (-0.1, side*0.25, 0.65),
+                     0.06, 0.9, GREEN, root)
 
-    return ImageFont.load_default()
+    return root
 
+# Ground and forest
+bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, 0))
+bpy.context.object.data.materials.append(GROUND)
 
-async def create_voice(text, filename):
-    voice = edge_tts.Communicate(text, VOICE)
-    await voice.save(filename)
+make_tree(-5, 2, 1.3)
+make_tree(-2.8, 3, 0.9)
+make_tree(3.4, 2.8, 1.2)
+make_tree(5.5, 1.5, 1.0)
 
+# Small mushrooms
+for x in [-2, 2.4, 4.5]:
+    cylinder("Mushroom stem", (x, -0.5, 0.25),
+             0.12, 0.5, WHITE)
+    uv("Mushroom cap", (x, -0.5, 0.53),
+       (0.28, 0.25, 0.13), RED)
 
-def get_duration(filename):
-    result = run_command([
-        "ffprobe",
-        "-v", "error",
-        "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1",
-        filename
+# Characters
+ant = make_character("Ant", -3.5, RED, True)
+grasshopper = make_character("Grasshopper", 2.8, GREEN, False)
+
+# Food pieces
+for i in range(6):
+    uv("Food berry", (-2.8 + i*0.18, -0.7, 0.25),
+       (0.12, 0.12, 0.12), ORANGE)
+
+# Small house
+cylinder("House base", (4, -0.4, 0.7), 0.9, 1.4, WOOD)
+cone("House roof", (4, -0.4, 1.9), 1.25, 1.2, RED)
+
+# Sun and weather
+sun = uv("Sun", (-4, 3, 7), (0.9, 0.9, 0.9), ORANGE)
+
+if part >= 2:
+    for i in range(14):
+        uv("Rain cloud", (-5 + i*0.75, 3, 6.0),
+           (0.75, 0.55, 0.4), BLUE)
+
+# Animate characters through the story
+for frame, x in [(1, -3.5), (frames//3, -1.4),
+                 (frames*2//3, 1.0), (frames, 2.5)]:
+    ant.location.x = x
+    ant.keyframe_insert(data_path="location", frame=frame)
+
+for frame, x in [(1, 2.8), (frames//3, 2.1),
+                 (frames*2//3, 0.8), (frames, -1.2)]:
+    grasshopper.location.x = x
+    grasshopper.keyframe_insert(data_path="location", frame=frame)
+
+# Jumping motion for the grasshopper
+for frame in range(1, frames, 36):
+    grasshopper.location.z = 0.35
+    grasshopper.keyframe_insert(data_path="location", frame=frame)
+    grasshopper.location.z = 0
+    grasshopper.keyframe_insert(data_path="location", frame=min(frame+18, frames))
+
+# Camera
+bpy.ops.object.camera_add(location=(0, -16, 7))
+camera = bpy.context.object
+camera.data.type = "ORTHO"
+camera.data.ortho_scale = 11
+direction = mathutils.Vector((0, 0, 2.6)) - camera.location
+camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+bpy.context.scene.camera = camera
+
+# Lighting
+bpy.ops.object.light_add(type="AREA", location=(-4, -7, 10))
+light = bpy.context.object
+light.data.energy = 1500
+light.data.shape = "DISK"
+light.data.size = 8
+
+scene = bpy.context.scene
+scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items.keys() else "BLENDER_EEVEE"
+scene.render.resolution_x = 360
+scene.render.resolution_y = 640
+scene.render.resolution_percentage = 100
+scene.render.fps = fps
+scene.frame_start = 1
+scene.frame_end = frames
+scene.render.image_settings.file_format = "FFMPEG"
+scene.render.ffmpeg.format = "MPEG4"
+scene.render.ffmpeg.codec = "H264"
+scene.render.filepath = "__VIDEO__"
+scene.render.film_transparent = False
+
+scene.world.color = (0.18, 0.18, 0.18)
+scene.view_settings.view_transform = "Standard"
+scene.view_settings.look = "Medium High Contrast"
+
+# Smooth animation
+for obj in bpy.data.objects:
+    if obj.animation_data and obj.animation_data.action:
+        for fc in obj.animation_data.action.fcurves:
+            for key in fc.keyframe_points:
+                key.interpolation = "BEZIER"
+
+bpy.ops.render.render(animation=True)
+'''
+
+async def make_voice(text, path):
+    tts = edge_tts.Communicate(text, VOICE, rate="+5%")
+    await tts.save(str(path))
+
+def run(command):
+    subprocess.run(command, check=True)
+
+def create_episode(index, story):
+    print("Creating:", story["title"])
+
+    audio = OUT / f"voice_{index:02d}.mp3"
+    video = OUT / f"silent_{index:02d}.mp4"
+    final = OUT / f"episode_{index:02d}.mp4"
+    script = ROOT / f"scene_{index:02d}.py"
+
+    asyncio.run(make_voice(story["text"], audio))
+
+    # 55-second animation at 12 FPS
+    frames = FPS * 55
+    blender_code = (
+        BLENDER_SCRIPT
+        .replace("__PART__", str(index))
+        .replace("__FRAMES__", str(frames))
+        .replace("__VIDEO__", str(video))
+    )
+    script.write_text(blender_code, encoding="utf-8")
+
+    run([
+        "blender", "-b", "--python", str(script)
     ])
 
-    return float(result.stdout.strip())
-
-
-def draw_scene(title, line, index):
-    img = Image.new("RGB", (W, H), (30, 40, 85))
-    d = ImageDraw.Draw(img)
-
-    # Background
-    d.rectangle((0, 900, W, H), fill=(40, 125, 75))
-    d.ellipse((520, 100, 650, 230), fill=(255, 215, 100))
-
-    # Clouds
-    d.ellipse((70, 170, 220, 240), fill="white")
-    d.ellipse((140, 145, 280, 240), fill="white")
-
-    # Character
-    cx = 360
-    cy = 620 + (index % 2) * 12
-
-    # Body
-    d.rounded_rectangle(
-        (cx - 105, cy + 100, cx + 105, cy + 390),
-        radius=55,
-        fill=(115, 85, 225)
-    )
-
-    # Face
-    d.ellipse(
-        (cx - 125, cy - 150, cx + 125, cy + 120),
-        fill=(255, 190, 135),
-        outline=(55, 35, 30),
-        width=5
-    )
-
-    # Hair
-    d.arc(
-        (cx - 125, cy - 170, cx + 125, cy + 65),
-        180, 360,
-        fill=(35, 25, 20),
-        width=28
-    )
-
-    # Eyes
-    d.ellipse((cx - 65, cy - 50, cx - 25, cy - 5), fill="white")
-    d.ellipse((cx + 25, cy - 50, cx + 65, cy - 5), fill="white")
-    d.ellipse((cx - 48, cy - 35, cx - 30, cy - 10), fill="black")
-    d.ellipse((cx + 42, cy - 35, cx + 60, cy - 10), fill="black")
-
-    # Smile
-    d.arc(
-        (cx - 45, cy + 5, cx + 45, cy + 75),
-        0, 180,
-        fill=(100, 30, 30),
-        width=6
-    )
-
-    # Story title
-    d.rounded_rectangle(
-        (30, 40, 690, 125),
-        radius=25,
-        fill=(90, 60, 180)
-    )
-    d.text((55, 62), title, font=get_font(38), fill="white")
-
-    # Subtitle background
-    d.rounded_rectangle(
-        (25, 1010, 695, 1220),
-        radius=25,
-        fill=(10, 10, 20)
-    )
-
-    # Subtitle wrapping
-    words = line.split()
-    lines = []
-    current = ""
-
-    for word in words:
-        test = (current + " " + word).strip()
-
-        if d.textbbox((0, 0), test, font=get_font(32))[2] < 600:
-            current = test
-        else:
-            if current:
-                lines.append(current)
-            current = word
-
-    if current:
-        lines.append(current)
-
-    y = 1060
-
-    for subtitle in lines[:3]:
-        d.text((55, y), subtitle, font=get_font(32), fill="white")
-        y += 48
-
-    return img
-
-
-def make_video():
-    os.makedirs("output", exist_ok=True)
-
-    story = random.choice(STORIES)
-    print("Selected story:", story["title"])
-
-    audio_files = []
-    durations = []
-
-    # Generate Hindi narration
-    for i, line in enumerate(story["lines"]):
-        audio = f"output/audio_{i}.mp3"
-
-        asyncio.run(create_voice(line, audio))
-
-        audio_files.append(audio)
-        durations.append(get_duration(audio))
-
-    # Generate cartoon images
-    for i, line in enumerate(story["lines"]):
-        img = draw_scene(story["title"], line, i)
-        img.save(f"output/frame_{i}.png")
-
-    # Make individual video scenes
-    scene_files = []
-
-    for i, duration in enumerate(durations):
-        scene = f"output/scene_{i}.mp4"
-        frame = f"output/frame_{i}.png"
-
-        run_command([
-            "ffmpeg", "-y",
-            "-loop", "1",
-            "-framerate", str(FPS),
-            "-i", frame,
-            "-t", str(duration),
-            "-vf", "scale=720:1280,format=yuv420p",
-            "-c:v", "libx264",
-            "-preset", "ultrafast",
-            "-r", str(FPS),
-            "-an",
-            scene
-        ])
-
-        scene_files.append(scene)
-
-    # Join all video scenes
-    with open("output/scenes.txt", "w", encoding="utf-8") as f:
-        for scene in scene_files:
-            path = os.path.abspath(scene)
-            f.write(f"file '{path}'\n")
-
-    run_command([
+    run([
         "ffmpeg", "-y",
-        "-f", "concat",
-        "-safe", "0",
-        "-i", "output/scenes.txt",
-        "-c:v", "libx264",
-        "-preset", "ultrafast",
-        "-pix_fmt", "yuv420p",
-        "-an",
-        "output/video.mp4"
-    ])
-
-    # Join narration
-    with open("output/audio.txt", "w", encoding="utf-8") as f:
-        for audio in audio_files:
-            path = os.path.abspath(audio)
-            f.write(f"file '{path}'\n")
-
-    run_command([
-        "ffmpeg", "-y",
-        "-f", "concat",
-        "-safe", "0",
-        "-i", "output/audio.txt",
-        "-c:a", "libmp3lame",
-        "output/voice.mp3"
-    ])
-
-    # Add narration to video
-    run_command([
-        "ffmpeg", "-y",
-        "-i", "output/video.mp4",
-        "-i", "output/voice.mp3",
+        "-i", str(video),
+        "-i", str(audio),
+        "-map", "0:v:0",
+        "-map", "1:a:0",
         "-c:v", "copy",
         "-c:a", "aac",
+        "-b:a", "128k",
         "-shortest",
         "-movflags", "+faststart",
-        "output/cartoon_short.mp4"
+        str(final)
     ])
 
-    print("SUCCESS! Video created.")
-    print("output/cartoon_short.mp4")
+    video.unlink(missing_ok=True)
+    audio.unlink(missing_ok=True)
+    script.unlink(missing_ok=True)
+    print("Finished:", final)
 
+def main():
+    for index, story in enumerate(STORIES, start=1):
+        create_episode(index, story)
+
+    print("All 4 cartoon episodes generated!")
 
 if __name__ == "__main__":
-    make_video()
+    main()
